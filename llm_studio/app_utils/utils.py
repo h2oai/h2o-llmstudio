@@ -22,6 +22,7 @@ from functools import partial
 from typing import Any
 
 import GPUtil
+import h2o_discovery
 import h2o_drive
 import numpy as np
 import pandas as pd
@@ -661,8 +662,7 @@ async def h2o_drive_download(q: Q, filename) -> tuple[str, str]:
     Returns:
         Download location path
     """
-    drive = await h2o_drive.Drive(q.auth.access_token)
-    my_home_space = drive.my_bucket().home()
+    my_home_space = await h2o_drive_bucket(q)
 
     local_path = f"{get_data_dir(q)}/tmp"
     local_path = get_valid_temp_data_folder(q, local_path)
@@ -690,8 +690,7 @@ async def h2o_drive_file_options(q: Q) -> list[str] | Exception:
 
     """
     try:
-        drive = await h2o_drive.Drive(q.auth.access_token)
-        my_home_space = drive.my_bucket().home()
+        my_home_space = await h2o_drive_bucket(q)
 
         files = []
         for h2o_drive_file in await my_home_space.list_objects():
@@ -703,6 +702,15 @@ async def h2o_drive_file_options(q: Q) -> list[str] | Exception:
     except Exception as e:
         logger.warning(f"Can't connect to H2O Drive: {e}")
         return e
+
+
+async def h2o_drive_bucket(q: Q) -> h2o_drive.PrefixedBucket:
+    discovery = await h2o_discovery.discover_async()
+    drive = h2o_drive.connect(
+        discovery=discovery,
+        token_provider=h2o_drive.StaticTokenProvider(q.auth.access_token),
+    )
+    return drive.user_bucket().with_prefix("home/")
 
 
 def clean_error(error: str):
