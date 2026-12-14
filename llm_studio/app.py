@@ -31,7 +31,8 @@ async def serve(q: Q) -> None:
 
     await initialize_app(q)
 
-    copy_expando(q.args, q.client)
+    # The import folder is a server path and must never come from the browser
+    copy_expando(q.args, q.client, exclude_keys=["dataset/import/path"])
 
     await initialize_client(q)
     await handle(q)

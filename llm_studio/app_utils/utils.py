@@ -2128,19 +2128,6 @@ def get_frame_stats(frame):
     return stats
 
 
-def dir_file_table(current_path: str) -> pd.DataFrame:
-    results = [".."]
-    try:
-        if os.path.isdir(current_path):
-            files = os.listdir(current_path)
-            files = sorted([f for f in files if not f.startswith(".")], key=str.lower)
-            results.extend(files)
-    except Exception:
-        logger.error(f"Error while listing folder '{current_path}':", exc_info=True)
-
-    return pd.DataFrame({current_path: results})
-
-
 def get_download_link(q: Q, artifact_path):
     new_path = os.path.relpath(artifact_path, get_output_dir(q))
     new_path = os.path.join(get_download_dir(q), new_path)

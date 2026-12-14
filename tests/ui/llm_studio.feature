@@ -5,7 +5,7 @@ Feature: LLM Studio
         When I login to LLM Studio
         Then I see the home page
 
-    Scenario: Import dataset using filesystem
+    Scenario: Import dataset using upload
         When I upload dataset train_full.pq 
         And I name the dataset train-full.pq
         Then I should see the dataset train-full.pq
