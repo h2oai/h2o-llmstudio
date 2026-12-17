@@ -159,6 +159,33 @@ def test_update_backbone_config_handles_missing_special_token_attributes():
     assert not hasattr(config, "bos_token_id")
 
 
+def test_update_backbone_config_syncs_token_ids_of_composite_configs():
+    # as in Gemma 4: ids on text_config, eos_token_id repeated on the top level
+    config = SimpleNamespace(
+        eos_token_id=[1, 106],
+        text_config=SimpleNamespace(eos_token_id=1, pad_token_id=0, bos_token_id=2),
+    )
+    tokenizer = SimpleNamespace(eos_token_id=5, pad_token_id=6, bos_token_id=7)
+    cfg = SimpleNamespace(
+        llm_backbone="google/gemma-4-31B-it",
+        architecture=SimpleNamespace(intermediate_dropout=0),
+        environment=SimpleNamespace(_device=torch.device("cpu")),
+        training=SimpleNamespace(lora=False),
+    )
+
+    with patch(
+        "llm_studio.src.utils.modeling_utils.get_tokenizer",
+        return_value=tokenizer,
+    ):
+        update_backbone_config(config, cfg)
+
+    assert config.eos_token_id == tokenizer.eos_token_id
+    assert config.text_config.eos_token_id == tokenizer.eos_token_id
+    assert config.text_config.pad_token_id == tokenizer.pad_token_id
+    assert config.text_config.bos_token_id == tokenizer.bos_token_id
+    assert not hasattr(config, "pad_token_id")
+
+
 # The tiny tokenizer has more tokens than the tiny models, so embeddings get resized.
 TINY_WORDS = ["<unk>", "<s>", "</s>", "<pad>"] + [f"w{i}" for i in range(16)]
 TINY_TEXT_CONFIG = dict(
@@ -214,6 +241,8 @@ TINY_COMPOSITE_CONFIGS = {
             patch_size=14,
         ),
         audio_config=None,
+        # the released checkpoints also list EOS ids on the top level
+        eos_token_id=[1, 106],
     ),
 }
 
@@ -266,6 +295,11 @@ def test_create_nlp_backbone_with_added_tokens(family, tmp_path):
     assert backbone_config.vocab_size == len(TINY_WORDS)
     input_ids = torch.tensor([[1, len(TINY_WORDS) - 1]])
     assert backbone(input_ids=input_ids).logits.shape[-1] == len(TINY_WORDS)
+
+    # generation has to stop and pad on the tokens of the tokenizer
+    assert backbone.generation_config.bos_token_id == TINY_WORDS.index("<s>")
+    assert backbone.generation_config.eos_token_id == TINY_WORDS.index("</s>")
+    assert backbone.generation_config.pad_token_id == TINY_WORDS.index("<pad>")
 
     # All pretrained weights must arrive, also those that composite checkpoints
     # prefix with "language_model.". Resizing only appends rows to the embeddings.

@@ -729,24 +729,8 @@ def save_predictions(
     val_df.to_csv(csv_preds_name, index=False, quoting=csv.QUOTE_ALL)
 
 
-def update_backbone_config(config: Any, cfg: DefaultConfigProblemBase):
-    if hasattr(config, "hidden_dropout_prob"):
-        config.hidden_dropout_prob = cfg.architecture.intermediate_dropout
-    if hasattr(config, "attention_probs_dropout_prob"):
-        config.attention_probs_dropout_prob = cfg.architecture.intermediate_dropout
-    if (
-        not hasattr(config, "hidden_dropout_prob")
-        and not hasattr(config, "attention_probs_dropout_prob")
-        and cfg.architecture.intermediate_dropout > 0
-    ):
-        logger.warning(
-            "Model config does not have dropout attributes. "
-            f"Ignoring Intermediate Dropout = {cfg.architecture.intermediate_dropout}."
-        )
-        cfg.architecture.intermediate_dropout = 0
-
-    tokenizer = get_tokenizer(cfg)
-
+def _sync_special_token_ids(config: Any, tokenizer: Any) -> None:
+    """Overwrites the special token ids of `config` with those of `tokenizer`."""
     # Transformers 5 removed shared token defaults from PretrainedConfig.
     if hasattr(config, "eos_token_id") and (
         config.eos_token_id != tokenizer.eos_token_id
@@ -771,6 +755,30 @@ def update_backbone_config(config: Any, cfg: DefaultConfigProblemBase):
         config.bos_token_id != tokenizer.bos_token_id
     ):
         config.bos_token_id = tokenizer.bos_token_id
+
+
+def update_backbone_config(config: Any, cfg: DefaultConfigProblemBase):
+    if hasattr(config, "hidden_dropout_prob"):
+        config.hidden_dropout_prob = cfg.architecture.intermediate_dropout
+    if hasattr(config, "attention_probs_dropout_prob"):
+        config.attention_probs_dropout_prob = cfg.architecture.intermediate_dropout
+    if (
+        not hasattr(config, "hidden_dropout_prob")
+        and not hasattr(config, "attention_probs_dropout_prob")
+        and cfg.architecture.intermediate_dropout > 0
+    ):
+        logger.warning(
+            "Model config does not have dropout attributes. "
+            f"Ignoring Intermediate Dropout = {cfg.architecture.intermediate_dropout}."
+        )
+        cfg.architecture.intermediate_dropout = 0
+
+    tokenizer = get_tokenizer(cfg)
+    _sync_special_token_ids(config, tokenizer)
+    # Composite (vision + text) configs keep the token ids on their text config, and
+    # some, like Gemma 4, repeat eos_token_id on the top level.
+    if getattr(config, "text_config", None) is not None:
+        _sync_special_token_ids(config.text_config, tokenizer)
 
     if "mpt-" in cfg.llm_backbone:
         config.init_device = cfg.environment._device
@@ -934,35 +942,38 @@ def create_nlp_backbone(cfg: DefaultConfigProblemBase, model_class=AutoModel) ->
             gradient_checkpointing_kwargs={"use_reentrant": False}
         )
 
+    # The model's own text config has the resized vocab_size, and composite configs
+    # have the token ids only there.
+    text_config = backbone.config.get_text_config()
+
     # initialize the generation config
-    if hasattr(config, "eos_token_id") and (
-        backbone.generation_config.eos_token_id != config.eos_token_id
+    if hasattr(text_config, "eos_token_id") and (
+        backbone.generation_config.eos_token_id != text_config.eos_token_id
     ):
         logger.warning(
             "EOS token id not matching between generation config and tokenizer. "
             "Overwriting with tokenizer id."
         )
-        backbone.generation_config.eos_token_id = config.eos_token_id
-    if hasattr(config, "pad_token_id") and (
-        backbone.generation_config.pad_token_id != config.pad_token_id
+        backbone.generation_config.eos_token_id = text_config.eos_token_id
+    if hasattr(text_config, "pad_token_id") and (
+        backbone.generation_config.pad_token_id != text_config.pad_token_id
     ):
         logger.warning(
             "PAD token id not matching between generation config and tokenizer. "
             "Overwriting with tokenizer id."
         )
-        backbone.generation_config.pad_token_id = config.pad_token_id
+        backbone.generation_config.pad_token_id = text_config.pad_token_id
     # no warning needed as not used
-    if hasattr(config, "bos_token_id") and (
-        backbone.generation_config.bos_token_id != config.bos_token_id
+    if hasattr(text_config, "bos_token_id") and (
+        backbone.generation_config.bos_token_id != text_config.bos_token_id
     ):
-        backbone.generation_config.bos_token_id = config.bos_token_id
+        backbone.generation_config.bos_token_id = text_config.bos_token_id
 
     if cfg.problem_type not in NON_GENERATION_PROBLEM_TYPES:
         backbone = set_generation_config(backbone, cfg.prediction)
 
-    # Classification and regression heads are sized from vocab_size, so return the
-    # config of the model itself, which reflects the resized token embeddings.
-    return backbone, backbone.config.get_text_config()
+    # classification and regression heads are sized from text_config.vocab_size
+    return backbone, text_config
 
 
 # Adapted from https://github.com/huggingface/trl/blob/
