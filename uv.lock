@@ -728,7 +728,7 @@ requires-dist = [
     { name = "gputil", specifier = ">=1.4.0,<2.0.0" },
     { name = "h2o-cloud-discovery", specifier = ">=3.3.0,<4.0.0" },
     { name = "h2o-drive", specifier = ">=5.2.0,<6.0.0" },
-    { name = "h2o-wave", specifier = ">=1.8.18,<2.0.0" },
+    { name = "h2o-wave", specifier = ">=1.8.19,<2.0.0" },
     { name = "huggingface-hub", specifier = "==1.27.0" },
     { name = "jinja2", specifier = ">=3.1.3,<4.0.0" },
     { name = "kaggle", specifier = ">=1.7.4,<2.0.0" },
@@ -773,7 +773,7 @@ dev = [
 
 [[package]]
 name = "h2o-wave"
-version = "1.8.18"
+version = "1.8.19"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "click" },
@@ -783,8 +783,8 @@ dependencies = [
     { name = "uvicorn" },
 ]
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/9e/5b/f663786dae6971378616f4c39371414b4e1969b2fa8d2de8fca817f7b7f6/h2o_wave-1.8.18-py3-none-any.whl", hash = "sha256:bb215f46a8ac4ef18fd44e7e92e3147804c5befc3db6e49622ea77370ef7b371", size = 144793, upload-time = "2026-11-18T12:15:29.925Z" },
-    { url = "https://files.pythonhosted.org/packages/5e/f4/b043e24e600bd7c3144d989b5f3984558714a4e39e0f9ec5a11d6c012ce4/h2o_wave-1.8.18-py3-none-manylinux1_x86_64.whl", hash = "sha256:66e6e061907d168affdf7ecf4acaa2663d8fb69c0eb657c77bd3787b61126d3a", size = 12793941, upload-time = "2026-11-18T12:15:38.981Z" },
+    { url = "https://files.pythonhosted.org/packages/c5/77/91c829c2a7d55b7f66432801ca51db92bdfd6ec51f130099e505e67f4a44/h2o_wave-1.8.19-py3-none-any.whl", hash = "sha256:a1fe91e891b0b16dd0a7b75b8d50d4fc2f7e37856fce534f1a8862f03ff8fab1", size = 144795, upload-time = "2026-12-09T13:57:01.151Z" },
+    { url = "https://files.pythonhosted.org/packages/55/73/35752ad7221246eab9e8cdcd5490058d1937213dd2aced4b7957a371b76d/h2o_wave-1.8.19-py3-none-manylinux1_x86_64.whl", hash = "sha256:47c24967c65ecbcafeff8148878bb8e7248743b40a1d52a794b7aa999002320f", size = 13663550, upload-time = "2026-12-09T13:57:10.315Z" },
 ]
 
 [[package]]
