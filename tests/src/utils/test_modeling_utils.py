@@ -160,12 +160,19 @@ def test_update_backbone_config_handles_missing_special_token_attributes():
     assert not hasattr(config, "bos_token_id")
 
 
-def test_update_backbone_config_syncs_token_ids_of_composite_configs():
-    # as in Gemma 4: ids on text_config, eos_token_id repeated on the top level
-    config = SimpleNamespace(
-        eos_token_id=[1, 106],
-        text_config=SimpleNamespace(eos_token_id=1, pad_token_id=0, bos_token_id=2),
-    )
+@pytest.mark.parametrize(
+    "family, config_kwargs",
+    [
+        # ids on text_config, eos_token_id repeated on the top level
+        ("Gemma4", {"eos_token_id": [1, 106]}),
+        # ids on the top level and on the decoder, which is its text config
+        ("T5Gemma", {}),
+    ],
+)
+def test_update_backbone_config_syncs_token_ids_of_composite_configs(
+    family, config_kwargs
+):
+    config = getattr(transformers, f"{family}Config")(**config_kwargs)
     tokenizer = SimpleNamespace(eos_token_id=5, pad_token_id=6, bos_token_id=7)
     cfg = SimpleNamespace(
         llm_backbone="google/gemma-4-31B-it",
@@ -181,10 +188,10 @@ def test_update_backbone_config_syncs_token_ids_of_composite_configs():
         update_backbone_config(config, cfg)
 
     assert config.eos_token_id == tokenizer.eos_token_id
-    assert config.text_config.eos_token_id == tokenizer.eos_token_id
-    assert config.text_config.pad_token_id == tokenizer.pad_token_id
-    assert config.text_config.bos_token_id == tokenizer.bos_token_id
-    assert not hasattr(config, "pad_token_id")
+    text_config = config.get_text_config()
+    assert text_config.eos_token_id == tokenizer.eos_token_id
+    assert text_config.pad_token_id == tokenizer.pad_token_id
+    assert text_config.bos_token_id == tokenizer.bos_token_id
 
 
 # The tiny tokenizer has more tokens than the tiny models, so embeddings get resized.

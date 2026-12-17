@@ -775,10 +775,10 @@ def update_backbone_config(config: Any, cfg: DefaultConfigProblemBase):
 
     tokenizer = get_tokenizer(cfg)
     _sync_special_token_ids(config, tokenizer)
-    # Composite (vision + text) configs keep the token ids on their text config, and
-    # some, like Gemma 4, repeat eos_token_id on the top level.
-    if getattr(config, "text_config", None) is not None:
-        _sync_special_token_ids(config.text_config, tokenizer)
+    # Composite configs keep token ids on their text config (text_config, or decoder for
+    # T5Gemma), and some, like Gemma 4, repeat eos_token_id on the top level.
+    if hasattr(config, "get_text_config") and config.get_text_config() is not config:
+        _sync_special_token_ids(config.get_text_config(), tokenizer)
 
     if "mpt-" in cfg.llm_backbone:
         config.init_device = cfg.environment._device
