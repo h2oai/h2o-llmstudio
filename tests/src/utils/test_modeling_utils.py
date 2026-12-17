@@ -363,3 +363,24 @@ def test_prepare_lora(family, lora_target_modules, lora_r, tmp_path):
 
     # publishing to Hugging Face merges the adapters into the backbone
     backbone.merge_and_unload()
+
+
+@pytest.mark.parametrize("family", ["Llama", "Qwen3_5", "Gemma3", "Gemma4"])
+@pytest.mark.parametrize("lora", [False, True])
+def test_trainable_weights_get_gradients(family, lora, tmp_path):
+    save_tiny_backbone(family, tmp_path)
+    cfg = get_tiny_backbone_cfg(tmp_path)
+    cfg.training.lora = lora
+    # matched by name, so this also names the norms of the vision tower
+    cfg.training.lora_unfreeze_layers = ("norm",)
+
+    backbone, _ = create_nlp_backbone(
+        cfg, model_class=transformers.AutoModelForCausalLM
+    )
+    if lora:
+        backbone = prepare_lora(cfg, backbone)
+
+    # DistributedDataParallel fails on trainable parameters without a gradient
+    input_ids = torch.tensor([[1, 4, 5, 2]])
+    backbone(input_ids=input_ids, labels=input_ids).loss.backward()
+    assert all(p.grad is not None for p in backbone.parameters() if p.requires_grad)

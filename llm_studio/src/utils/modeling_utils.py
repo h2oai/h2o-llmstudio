@@ -815,6 +815,30 @@ def set_generation_config(
     return backbone
 
 
+def _get_non_text_modules(backbone: torch.nn.Module) -> list[torch.nn.Module]:
+    """
+    Returns the modules next to the language model in composite (vision + text)
+    models, such as the vision tower. Text input never runs through them.
+    """
+    language_model = getattr(backbone.base_model, "language_model", None)
+    if language_model is None:
+        return []
+    return [
+        module
+        for module in backbone.base_model.children()
+        if module is not language_model
+    ]
+
+
+def _freeze_non_text_modules(backbone: torch.nn.Module) -> None:
+    """
+    Freezes the modules text input never runs through. Their weights get no gradient,
+    which makes DistributedDataParallel fail if they stay trainable.
+    """
+    for module in _get_non_text_modules(backbone):
+        module.requires_grad_(False)
+
+
 def create_nlp_backbone(cfg: DefaultConfigProblemBase, model_class=AutoModel) -> Any:
     """
     Creates a backbone model for NLP tasks.
@@ -936,6 +960,8 @@ def create_nlp_backbone(cfg: DefaultConfigProblemBase, model_class=AutoModel) ->
             if any(freeze_layer in name for freeze_layer in cfg.training.freeze_layers):
                 logger.info(f"Freezing layer: {name}")
                 param.requires_grad = False
+
+        _freeze_non_text_modules(backbone)
 
     if cfg.architecture.gradient_checkpointing:
         backbone.gradient_checkpointing_enable(
@@ -1113,15 +1139,11 @@ def _get_lora_exclude_pattern(backbone: torch.nn.Module) -> str | None:
       cannot merge.
     """
     names = {module: name for name, module in backbone.named_modules()}
-    patterns = []
-    text_model = backbone
-    if hasattr(backbone.base_model, "language_model"):
-        text_model = backbone.base_model.language_model
-        patterns += [
-            rf"{re.escape(names[module])}(\..*)?"
-            for module in backbone.base_model.children()
-            if module is not text_model
-        ]
+    patterns = [
+        rf"{re.escape(names[module])}(\..*)?"
+        for module in _get_non_text_modules(backbone)
+    ]
+    text_model = getattr(backbone.base_model, "language_model", backbone)
     patterns += [
         re.escape(names[module])
         for module in text_model.modules()
@@ -1187,6 +1209,9 @@ def prepare_lora(cfg: DefaultConfigProblemBase, backbone):
         ):
             logger.info(f"Unfreezing layer: {name}")
             param.requires_grad = True
+
+    # an unfreeze_layer name such as "norm" also matches layers of the vision tower
+    _freeze_non_text_modules(backbone.get_base_model())
 
     trainable_params, all_param = backbone.get_nb_trainable_parameters()
     logger.info(f"Trainable parameters count: {trainable_params}")
