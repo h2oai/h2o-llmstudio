@@ -16,6 +16,7 @@ from llm_studio.src.utils.modeling_utils import (
     check_disk_space,
     create_nlp_backbone,
     load_checkpoint,
+    prepare_lora,
     save_checkpoint,
     update_backbone_config,
     unwrap_model,
@@ -226,7 +227,6 @@ TINY_COMPOSITE_CONFIGS = {
             patch_size=14,
         ),
         mm_tokens_per_image=4,
-        image_token_index=1,
     ),
     "Gemma4": dict(
         # per-layer embeddings (E2B, E4B) share the vocabulary and get resized too
@@ -310,3 +310,49 @@ def test_create_nlp_backbone_with_added_tokens(family, tmp_path):
     for name, param in backbone.named_parameters():
         saved = saved_weights[name.replace("language_model.", "")]
         assert torch.equal(param[: len(saved)], saved), name
+
+
+@pytest.mark.parametrize(
+    "family, lora_target_modules, lora_r",
+    [
+        ("Llama", "", 4),
+        ("Qwen3_5", "", 4),
+        # PEFT accepts the depthwise Conv1d with this rank, but cannot merge it
+        ("Qwen3_5", "", 24),
+        ("Gemma3", "", 4),
+        ("Gemma4", "", 4),
+        ("Gemma4", "q_proj,v_proj", 4),
+    ],
+)
+def test_prepare_lora(family, lora_target_modules, lora_r, tmp_path):
+    save_tiny_backbone(family, tmp_path)
+    cfg = get_tiny_backbone_cfg(tmp_path)
+    cfg.training.lora_target_modules = lora_target_modules
+    cfg.training.lora_r = lora_r
+    backbone, _ = create_nlp_backbone(
+        cfg, model_class=transformers.AutoModelForCausalLM
+    )
+    names = {module: name for name, module in backbone.named_modules()}
+    # get_decoder() is the language model of composite backbones
+    text_linear_layers = [
+        module
+        for module in backbone.get_decoder().modules()
+        if isinstance(module, torch.nn.Linear)
+    ]
+
+    backbone = prepare_lora(cfg, backbone)
+
+    # exactly the targeted linear layers that see text are adapted, so no vision
+    # layers and no depthwise Conv1d
+    targets = backbone.peft_config["default"].target_modules
+    expected = {m for m in text_linear_layers if names[m].split(".")[-1] in targets}
+    adapted = {m.base_layer for m in backbone.modules() if hasattr(m, "lora_A")}
+    assert expected and adapted == expected
+
+    # DistributedDataParallel fails on trainable parameters without a gradient
+    input_ids = torch.tensor([[1, 4, 5, 2]])
+    backbone(input_ids=input_ids, labels=input_ids).loss.backward()
+    assert all(p.grad is not None for p in backbone.parameters() if p.requires_grad)
+
+    # publishing to Hugging Face merges the adapters into the backbone
+    backbone.merge_and_unload()

@@ -1100,6 +1100,37 @@ class EnvVariableStoppingCriteria(StoppingCriteria):
         return should_stop
 
 
+def _get_lora_exclude_pattern(backbone: torch.nn.Module) -> str | None:
+    """
+    Returns a regex for the modules LoRA must not adapt even though their names may
+    match a target, or None if there are none:
+
+    - In composite (vision + text) models, everything next to the language model.
+      Text input never runs through it, so adapters there would get no gradient,
+      which makes DistributedDataParallel fail. PEFT cannot wrap some of these layers
+      anyway, such as Gemma4ClippableLinear.
+    - Grouped convolutions, such as the depthwise Conv1d of Qwen3.5, which PEFT
+      cannot merge.
+    """
+    names = {module: name for name, module in backbone.named_modules()}
+    patterns = []
+    text_model = backbone
+    if hasattr(backbone.base_model, "language_model"):
+        text_model = backbone.base_model.language_model
+        patterns += [
+            rf"{re.escape(names[module])}(\..*)?"
+            for module in backbone.base_model.children()
+            if module is not text_model
+        ]
+    patterns += [
+        re.escape(names[module])
+        for module in text_model.modules()
+        if isinstance(module, (torch.nn.Conv1d, torch.nn.Conv2d, torch.nn.Conv3d))
+        and module.groups > 1
+    ]
+    return "|".join(patterns) or None
+
+
 def prepare_lora(cfg: DefaultConfigProblemBase, backbone):
     target_modules = (
         [
@@ -1127,11 +1158,16 @@ def prepare_lora(cfg: DefaultConfigProblemBase, backbone):
 
     logger.info(f"Lora module names: {target_modules}")
 
+    exclude_modules = _get_lora_exclude_pattern(backbone)
+    if exclude_modules:
+        logger.info(f"Excluding modules from LoRA: {exclude_modules}")
+
     lora_config = LoraConfig(
         use_dora=cfg.training.use_dora,
         r=cfg.training.lora_r,
         lora_alpha=cfg.training.lora_alpha,
         target_modules=target_modules,
+        exclude_modules=exclude_modules,
         lora_dropout=cfg.training.lora_dropout,
         bias="none",
         use_rslora=cfg.training.use_rslora,
