@@ -28,7 +28,10 @@ def test_serve_ignores_import_path_from_browser(monkeypatch):
         page=MagicMock(save=AsyncMock()),
     )
 
-    asyncio.run(app.serve(q))
+    # asyncio.run would clear the current event loop that later tests rely on
+    loop = asyncio.new_event_loop()
+    loop.run_until_complete(app.serve(q))
+    loop.close()
 
     assert q.client["dataset/import/source"] == "Upload"
     assert q.client["dataset/import/path"] is None
