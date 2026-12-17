@@ -820,14 +820,11 @@ def _get_non_text_modules(backbone: torch.nn.Module) -> list[torch.nn.Module]:
     Returns the modules next to the language model in composite (vision + text)
     models, such as the vision tower. Text input never runs through them.
     """
-    language_model = getattr(backbone.base_model, "language_model", None)
+    base_model: Any = backbone.base_model
+    language_model = getattr(base_model, "language_model", None)
     if language_model is None:
         return []
-    return [
-        module
-        for module in backbone.base_model.children()
-        if module is not language_model
-    ]
+    return [module for module in base_model.children() if module is not language_model]
 
 
 def _freeze_non_text_modules(backbone: torch.nn.Module) -> None:
