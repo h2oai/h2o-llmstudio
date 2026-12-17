@@ -883,7 +883,9 @@ def create_nlp_backbone(cfg: DefaultConfigProblemBase, model_class=AutoModel) ->
         kwargs.pop("token", None)
         backbone = model_class.from_config(config, **kwargs)
 
-    if cfg.tokenizer._vocab_length > config.vocab_size:
+    # Composite (vision + text) configs such as Qwen3.5 or Gemma 4 keep vocab_size on
+    # their text config. For text-only models this is the config itself.
+    if cfg.tokenizer._vocab_length > config.get_text_config().vocab_size:
         logger.info(f"Resizing token embeddings to {cfg.tokenizer._vocab_length}")
         backbone.resize_token_embeddings(cfg.tokenizer._vocab_length)
 
@@ -958,7 +960,9 @@ def create_nlp_backbone(cfg: DefaultConfigProblemBase, model_class=AutoModel) ->
     if cfg.problem_type not in NON_GENERATION_PROBLEM_TYPES:
         backbone = set_generation_config(backbone, cfg.prediction)
 
-    return backbone, config
+    # Classification and regression heads are sized from vocab_size, so return the
+    # config of the model itself, which reflects the resized token embeddings.
+    return backbone, backbone.config.get_text_config()
 
 
 # Adapted from https://github.com/huggingface/trl/blob/
