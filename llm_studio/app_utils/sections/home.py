@@ -8,6 +8,7 @@ from llm_studio.app_utils.utils import (
     get_datasets,
     get_experiments,
     get_gpu_usage,
+    get_memory_usage,
     get_single_gpu_usage,
 )
 from llm_studio.app_utils.wave_utils import ui_table_from_df, wave_theme
@@ -64,12 +65,13 @@ async def home(q: Q) -> None:
     stats = []
     if torch.cuda.is_available():
         stats.append(ui.stat(label="Current GPU load", value=f"{get_gpu_usage():.1f}%"))
+    memory_used, memory_total = get_memory_usage()
     stats += [
         ui.stat(label="Current CPU load", value=f"{psutil.cpu_percent()}%"),
         ui.stat(
             label="Memory usage",
-            value=f"{get_size_str(psutil.virtual_memory().used, sig_figs=1)} /\
-                    {get_size_str(psutil.virtual_memory().total, sig_figs=1)}",
+            value=f"{get_size_str(memory_used, sig_figs=1)} /\
+                    {get_size_str(memory_total, sig_figs=1)}",
         ),
     ]
 

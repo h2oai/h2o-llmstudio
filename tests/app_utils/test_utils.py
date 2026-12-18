@@ -4,11 +4,15 @@ from types import SimpleNamespace
 import pytest
 
 from llm_studio.app_utils.utils import (
+    get_memory_usage,
     kaggle_download,
     kaggle_download_args,
     s3_file_options,
     start_process,
 )
+
+GIB = 1024**3
+HOST_MEMORY = SimpleNamespace(total=64 * GIB, used=10 * GIB)
 
 
 @pytest.mark.parametrize(
@@ -139,3 +143,92 @@ def test_kaggle_download_rejects_before_running(mocker):
     loop.close()
 
     run.assert_not_called()
+
+
+@pytest.fixture
+def host_memory(mocker):
+    mocker.patch(
+        "llm_studio.app_utils.utils.psutil.virtual_memory", return_value=HOST_MEMORY
+    )
+
+
+def write_cgroup_files(root, files):
+    for name, content in files.items():
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content)
+
+
+@pytest.mark.parametrize(
+    "files, expected",
+    [
+        pytest.param(
+            {
+                "memory.max": f"{2 * GIB}\n",
+                "memory.current": f"{GIB + GIB // 2}\n",
+                "memory.stat": f"anon 1\ninactive_anon 999\ninactive_file {GIB // 2}\n",
+            },
+            (GIB, 2 * GIB),
+            id="cgroup v2, inactive file cache is not counted",
+        ),
+        pytest.param(
+            {
+                "memory/memory.limit_in_bytes": f"{2 * GIB}\n",
+                "memory/memory.usage_in_bytes": f"{GIB + GIB // 2}\n",
+                "memory/memory.stat": f"cache 1\ntotal_inactive_file {GIB // 2}\n",
+            },
+            (GIB, 2 * GIB),
+            id="cgroup v1, inactive file cache is not counted",
+        ),
+        pytest.param(
+            {"memory.max": f"{2 * GIB}\n", "memory.current": f"{GIB}\n"},
+            (GIB, 2 * GIB),
+            id="no stat file, usage is taken as is",
+        ),
+        pytest.param(
+            {
+                "memory.max": f"{2 * GIB}\n",
+                "memory.current": f"{GIB}\n",
+                "memory.stat": f"inactive_file {2 * GIB}\n",
+            },
+            (0, 2 * GIB),
+            id="usage never gets negative",
+        ),
+    ],
+)
+def test_get_memory_usage_reports_the_container_limit(
+    host_memory, tmp_path, files, expected
+):
+    write_cgroup_files(tmp_path, files)
+
+    assert get_memory_usage(str(tmp_path)) == expected
+
+
+@pytest.mark.parametrize(
+    "files",
+    [
+        pytest.param({}, id="no cgroup files"),
+        pytest.param(
+            {"memory.max": "max\n", "memory.current": "100\n"},
+            id="cgroup v2 without limit",
+        ),
+        pytest.param(
+            {
+                "memory/memory.limit_in_bytes": "9223372036854771712\n",
+                "memory/memory.usage_in_bytes": "100\n",
+            },
+            id="cgroup v1 without limit",
+        ),
+        pytest.param(
+            {"memory.max": f"{128 * GIB}\n", "memory.current": "100\n"},
+            id="limit above the memory of the machine",
+        ),
+        pytest.param({"memory.max": f"{2 * GIB}\n"}, id="no usage file"),
+    ],
+)
+def test_get_memory_usage_without_limit_reports_the_machine(
+    host_memory, tmp_path, files
+):
+    write_cgroup_files(tmp_path, files)
+
+    assert get_memory_usage(str(tmp_path)) == (HOST_MEMORY.used, HOST_MEMORY.total)

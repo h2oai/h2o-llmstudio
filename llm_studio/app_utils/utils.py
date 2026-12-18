@@ -2357,6 +2357,74 @@ def get_gpu_usage() -> float:
     return usage * 100.0
 
 
+def _read_cgroup_int(path: str) -> int | None:
+    """Reads a single integer from a cgroup file.
+
+    Returns None if the file does not exist or does not hold a number,
+    e.g. "max", which cgroup v2 uses for "no limit".
+    """
+
+    try:
+        with open(path) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def _read_cgroup_stat(path: str, key: str) -> int:
+    """Reads the value of a `key value` line of a cgroup stat file, 0 if missing."""
+
+    try:
+        with open(path) as f:
+            for line in f:
+                name, _, value = line.partition(" ")
+                if name == key:
+                    return int(value)
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
+def get_memory_usage(cgroup_root: str = "/sys/fs/cgroup") -> tuple[int, int]:
+    """Returns the used and the total memory in bytes that the app can use.
+
+    `psutil` always reports the memory of the whole machine. Inside a container with
+    a memory limit, the limit and the usage of the container are read from its cgroup
+    instead (cgroup v2 first, then v1). Without a limit, `psutil` is used.
+
+    Args:
+        cgroup_root: directory the cgroup of the container is mounted at
+
+    Returns:
+        Tuple of used and total memory in bytes
+    """
+
+    host = psutil.virtual_memory()
+
+    # (limit, usage, stat file, key of the inactive file cache in the stat file)
+    cgroup_files = (
+        ("memory.max", "memory.current", "memory.stat", "inactive_file"),
+        (
+            "memory/memory.limit_in_bytes",
+            "memory/memory.usage_in_bytes",
+            "memory/memory.stat",
+            "total_inactive_file",
+        ),
+    )
+    for limit_file, usage_file, stat_file, inactive_key in cgroup_files:
+        limit = _read_cgroup_int(os.path.join(cgroup_root, limit_file))
+        usage = _read_cgroup_int(os.path.join(cgroup_root, usage_file))
+        # cgroup v1 reports a huge number instead of "max" if there is no limit
+        if limit is None or usage is None or limit >= host.total:
+            continue
+        # The cgroup usage includes the file cache. Like `docker stats`, do not count
+        # the part of it that the kernel can drop again at any time.
+        inactive = _read_cgroup_stat(os.path.join(cgroup_root, stat_file), inactive_key)
+        return max(usage - inactive, 0), limit
+
+    return host.used, host.total
+
+
 def get_single_gpu_usage(sig_figs: int = 1, highlight: str | None = None):
     all_gpus = GPUtil.getGPUs()
     items = []
