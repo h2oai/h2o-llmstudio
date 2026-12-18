@@ -8,6 +8,6 @@
         "deploy": "makersaurus deploy"
     },
     "dependencies": {
-        "@h2oai/makersaurus": "^0.13.3"
+        "@h2oai/makersaurus": "^1.0.2"
     }
 }

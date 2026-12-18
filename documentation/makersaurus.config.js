@@ -4,8 +4,8 @@ module.exports = {
   url: "https://docs.h2o.ai",
   baseUrl: "/h2o-llmstudio/",
   projectName: "h2o-llmstudio", // Usually your repo name
-  feedbackAssignee: "sherenem", // Should be a github username
-  feedbackLabels: ["llmstudio"],
+  feedback: { enabled: false },
+  llms: true,
   searchFilter: "h2o-llmstudio",
   showLastUpdateAuthor: false,
   includeCurrentVersion: true,
