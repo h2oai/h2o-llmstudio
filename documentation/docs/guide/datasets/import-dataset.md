@@ -5,7 +5,6 @@ import Tabs from '@theme/Tabs';
 import TabItem from '@theme/TabItem';
 import Admonition from '@theme/Admonition';
 import upload_dataset from './upload-dataset.png';
-import upload_local_file from './upload-local-file.png';
 import import_s3_bucket from './import-s3-bucket.png';
 import import_kaggle_dataset from './import-kaggle-dataset.png';
 import import_h2odrive_dataset from './import-h2o-drive-dataset.png';
@@ -42,17 +41,6 @@ Follow the relevant steps below to import a dataset to H2O LLM Studio.
         <li>
         Click <b>Upload</b>.
         <img src={upload_dataset} alt="upload-dataset" />
-        </li>
-        </ol>
-    </TabItem>
-    <TabItem value="local" label="Local">
-        <ol>
-        <li>
-        Enter the file path as the <b>File Location</b> or select the relevant local directory that the dataset is located in. 
-        </li>
-        <li>
-        Click <b>Continue</b>.
-        <img src={upload_local_file} alt="upload-local-file" />
         </li>
         </ol>
     </TabItem>

@@ -25,7 +25,8 @@ make test-ui-headed
 
 ### Remote Testing
 
-You can conduct UI testing for LLM-Studio on a remote machine using the following approaches:
+You can conduct UI testing for LLM-Studio on a remote machine using the following approaches.
+The tests upload `data/user/oasst/train_full.pq` from the machine that runs them. Start the app once from that checkout to download the default datasets, or copy the file there.
 
 #### 1. **Running the App on a Remote Server**
 
