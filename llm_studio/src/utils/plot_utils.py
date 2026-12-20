@@ -1,6 +1,7 @@
 import html
-import re
 from dataclasses import dataclass
+
+from markdown_it import MarkdownIt
 
 PLOT_ENCODINGS = ["image", "html", "df"]
 
@@ -65,29 +66,25 @@ def decode_bytes(chunks: list[bytes]):
     return decoded_tokens
 
 
+def _render_code_block(code: str, *_: str) -> str:
+    return f'<pre><code class="hljs">{html.escape(code)}</code></pre>'
+
+
 def format_for_markdown_visualization(text: str) -> str:
     """
-    Convert newlines to <br /> tags, except for those inside code blocks.
-    This is needed because the markdown_table_cell_type() function does not
-    convert newlines to <br /> tags, so we have to do it ourselves.
+    Renders Markdown to HTML, with any HTML in the text escaped.
 
-    This function is rather simple and may fail on text that uses `
-    in some other context than marking code cells or uses ` within
-    the code itself (as this function).
+    Wave cannot do this safely: it renders HTML in Markdown cells, inserts fenced code
+    unescaped, and escapes already escaped code a second time.
     """
-    code_block_regex = r"(```.*?```|``.*?``)"
-    parts = re.split(code_block_regex, text, flags=re.DOTALL)
-    for i in range(len(parts)):
-        # Only substitute for text outside matched code blocks
-        if "`" not in parts[i]:
-            parts[i] = parts[i].replace("\n", "<br />").strip()
-    text = "".join(parts)
-
-    # Restore newlines around code blocks, needed for correct rendering
-    for x in ["```", "``", "`"]:
-        text = text.replace(f"<br />{x}", f"\n{x}")
-        text = text.replace(f"{x}<br />", f"{x}\n")
-    return html.escape(text.replace("<br />", "\n"))
+    markdown = MarkdownIt(
+        "js-default",
+        {"html": False, "breaks": True, "highlight": _render_code_block},
+    )
+    # These rules are about 20x slower on unmatched brackets, which stalls validation
+    markdown.disable(["link", "image"])
+    # Wave keeps an HTML block as it is, but ends the block at the first blank line
+    return markdown.render(text).translate({ord("\n"): "&#10;", ord("\r"): "&#13;"})
 
 
 def list_to_markdown_representation(

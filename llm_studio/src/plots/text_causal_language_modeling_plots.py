@@ -155,11 +155,6 @@ def plot_validation_predictions(
             "Predicted Text": predicted_texts,
         }
     )
-    df[input_text_column_name] = df[input_text_column_name].apply(
-        format_for_markdown_visualization
-    )
-    df["Target Text"] = df["Target Text"].apply(format_for_markdown_visualization)
-    df["Predicted Text"] = df["Predicted Text"].apply(format_for_markdown_visualization)
 
     num_samples = len(df)
     if val_outputs.get("metrics") is not None:
@@ -178,6 +173,12 @@ def plot_validation_predictions(
 
     elif len(df) > 900:
         df = df.sample(n=900, random_state=42).reset_index(drop=True)
+
+    df[input_text_column_name] = df[input_text_column_name].apply(
+        format_for_markdown_visualization
+    )
+    df["Target Text"] = df["Target Text"].apply(format_for_markdown_visualization)
+    df["Predicted Text"] = df["Predicted Text"].apply(format_for_markdown_visualization)
 
     if val_outputs.get("explanations") is not None:
         df["Explanation"] = val_outputs["explanations"]
