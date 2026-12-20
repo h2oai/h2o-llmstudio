@@ -5,11 +5,18 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 import torch
+import transformers
+from tokenizers import Tokenizer, models, pre_tokenizers
 
+from llm_studio.python_configs.text_causal_language_modeling_config import (
+    ConfigProblemBase,
+)
 from llm_studio.src.utils.modeling_utils import (
     _load_model_weights,
     check_disk_space,
+    create_nlp_backbone,
     load_checkpoint,
+    prepare_lora,
     save_checkpoint,
     update_backbone_config,
     unwrap_model,
@@ -151,3 +158,229 @@ def test_update_backbone_config_handles_missing_special_token_attributes():
     assert config.eos_token_id == tokenizer.eos_token_id
     assert config.pad_token_id == tokenizer.pad_token_id
     assert not hasattr(config, "bos_token_id")
+
+
+@pytest.mark.parametrize(
+    "family, config_kwargs",
+    [
+        # ids on text_config, eos_token_id repeated on the top level
+        ("Gemma4", {"eos_token_id": [1, 106]}),
+        # ids on the top level and on the decoder, which is its text config
+        ("T5Gemma", {}),
+    ],
+)
+def test_update_backbone_config_syncs_token_ids_of_composite_configs(
+    family, config_kwargs
+):
+    config = getattr(transformers, f"{family}Config")(**config_kwargs)
+    tokenizer = SimpleNamespace(eos_token_id=5, pad_token_id=6, bos_token_id=7)
+    cfg = SimpleNamespace(
+        llm_backbone="google/gemma-4-31B-it",
+        architecture=SimpleNamespace(intermediate_dropout=0),
+        environment=SimpleNamespace(_device=torch.device("cpu")),
+        training=SimpleNamespace(lora=False),
+    )
+
+    with patch(
+        "llm_studio.src.utils.modeling_utils.get_tokenizer",
+        return_value=tokenizer,
+    ):
+        update_backbone_config(config, cfg)
+
+    assert config.eos_token_id == tokenizer.eos_token_id
+    text_config = config.get_text_config()
+    assert text_config.eos_token_id == tokenizer.eos_token_id
+    assert text_config.pad_token_id == tokenizer.pad_token_id
+    assert text_config.bos_token_id == tokenizer.bos_token_id
+
+
+# The tiny tokenizer has more tokens than the tiny models, so embeddings get resized.
+TINY_WORDS = ["<unk>", "<s>", "</s>", "<pad>"] + [f"w{i}" for i in range(16)]
+TINY_TEXT_CONFIG = dict(
+    vocab_size=16,
+    hidden_size=32,
+    intermediate_size=64,
+    num_hidden_layers=2,
+    num_attention_heads=4,
+    num_key_value_heads=2,
+    head_dim=8,
+)
+# Composite (vision + text) models keep vocab_size and token ids on their text config.
+TINY_COMPOSITE_CONFIGS = {
+    "Qwen3_5": dict(
+        # the linear attention layer contains a depthwise Conv1d
+        text_config=dict(
+            layer_types=["linear_attention", "full_attention"],
+            linear_num_key_heads=2,
+            linear_key_head_dim=4,
+            linear_num_value_heads=2,
+            linear_value_head_dim=4,
+        ),
+        vision_config=dict(
+            depth=1,
+            hidden_size=32,
+            intermediate_size=64,
+            num_heads=4,
+            out_hidden_size=32,
+        ),
+    ),
+    "Gemma3": dict(
+        vision_config=dict(
+            hidden_size=32,
+            intermediate_size=64,
+            num_hidden_layers=1,
+            num_attention_heads=4,
+            image_size=28,
+            patch_size=14,
+        ),
+        mm_tokens_per_image=4,
+    ),
+    "Gemma4": dict(
+        # per-layer embeddings (E2B, E4B) share the vocabulary and get resized too
+        text_config=dict(vocab_size_per_layer_input=16, hidden_size_per_layer_input=8),
+        # the vision tower uses Gemma4ClippableLinear, a wrapper around nn.Linear
+        vision_config=dict(
+            hidden_size=32,
+            intermediate_size=64,
+            num_hidden_layers=1,
+            num_attention_heads=4,
+            head_dim=8,
+            patch_size=14,
+        ),
+        audio_config=None,
+        # the released checkpoints also list EOS ids on the top level
+        eos_token_id=[1, 106],
+    ),
+}
+
+
+def save_tiny_backbone(family: str, path) -> torch.nn.Module:
+    """Saves a tiny random model and its tokenizer to `path`, without downloads."""
+    tokenizer = Tokenizer(
+        models.WordLevel({w: i for i, w in enumerate(TINY_WORDS)}, unk_token="<unk>")
+    )
+    tokenizer.pre_tokenizer = pre_tokenizers.Whitespace()
+    transformers.PreTrainedTokenizerFast(
+        tokenizer_object=tokenizer,
+        unk_token="<unk>",
+        bos_token="<s>",
+        eos_token="</s>",
+        pad_token="<pad>",
+    ).save_pretrained(path)
+
+    torch.manual_seed(0)
+    if family == "Llama":
+        model = transformers.LlamaForCausalLM(
+            transformers.LlamaConfig(**TINY_TEXT_CONFIG)
+        )
+    else:
+        kwargs = dict(TINY_COMPOSITE_CONFIGS[family])
+        kwargs["text_config"] = TINY_TEXT_CONFIG | kwargs.get("text_config", {})
+        config = getattr(transformers, f"{family}Config")(**kwargs)
+        model = getattr(transformers, f"{family}ForConditionalGeneration")(config)
+    model.save_pretrained(path)
+    return model
+
+
+def get_tiny_backbone_cfg(path) -> ConfigProblemBase:
+    cfg = ConfigProblemBase(llm_backbone=str(path))
+    cfg.architecture.backbone_dtype = "float32"
+    cfg.environment.gpus = tuple()
+    return cfg
+
+
+@pytest.mark.parametrize("family", ["Llama", "Qwen3_5", "Gemma3", "Gemma4"])
+def test_create_nlp_backbone_with_added_tokens(family, tmp_path):
+    saved_model = save_tiny_backbone(family, tmp_path)
+
+    backbone, backbone_config = create_nlp_backbone(
+        get_tiny_backbone_cfg(tmp_path),
+        model_class=transformers.AutoModelForCausalLM,
+    )
+
+    # classification and regression heads are sized from the returned vocab_size
+    assert backbone_config.vocab_size == len(TINY_WORDS)
+    input_ids = torch.tensor([[1, len(TINY_WORDS) - 1]])
+    assert backbone(input_ids=input_ids).logits.shape[-1] == len(TINY_WORDS)
+
+    # generation has to stop and pad on the tokens of the tokenizer
+    assert backbone.generation_config.bos_token_id == TINY_WORDS.index("<s>")
+    assert backbone.generation_config.eos_token_id == TINY_WORDS.index("</s>")
+    assert backbone.generation_config.pad_token_id == TINY_WORDS.index("<pad>")
+
+    # All pretrained weights must arrive, also those that composite checkpoints
+    # prefix with "language_model.". Resizing only appends rows to the embeddings.
+    saved_weights = {
+        name.replace("language_model.", ""): param
+        for name, param in saved_model.named_parameters()
+    }
+    for name, param in backbone.named_parameters():
+        saved = saved_weights[name.replace("language_model.", "")]
+        assert torch.equal(param[: len(saved)], saved), name
+
+
+@pytest.mark.parametrize(
+    "family, lora_target_modules, lora_r",
+    [
+        ("Llama", "", 4),
+        ("Qwen3_5", "", 4),
+        # PEFT accepts the depthwise Conv1d with this rank, but cannot merge it
+        ("Qwen3_5", "", 24),
+        ("Gemma3", "", 4),
+        ("Gemma4", "", 4),
+        ("Gemma4", "q_proj,v_proj", 4),
+    ],
+)
+def test_prepare_lora(family, lora_target_modules, lora_r, tmp_path):
+    save_tiny_backbone(family, tmp_path)
+    cfg = get_tiny_backbone_cfg(tmp_path)
+    cfg.training.lora_target_modules = lora_target_modules
+    cfg.training.lora_r = lora_r
+    backbone, _ = create_nlp_backbone(
+        cfg, model_class=transformers.AutoModelForCausalLM
+    )
+    names = {module: name for name, module in backbone.named_modules()}
+    # get_decoder() is the language model of composite backbones
+    text_linear_layers = [
+        module
+        for module in backbone.get_decoder().modules()
+        if isinstance(module, torch.nn.Linear)
+    ]
+
+    backbone = prepare_lora(cfg, backbone)
+
+    # exactly the targeted linear layers that see text are adapted, so no vision
+    # layers and no depthwise Conv1d
+    targets = backbone.peft_config["default"].target_modules
+    expected = {m for m in text_linear_layers if names[m].split(".")[-1] in targets}
+    adapted = {m.base_layer for m in backbone.modules() if hasattr(m, "lora_A")}
+    assert expected and adapted == expected
+
+    # DistributedDataParallel fails on trainable parameters without a gradient
+    input_ids = torch.tensor([[1, 4, 5, 2]])
+    backbone(input_ids=input_ids, labels=input_ids).loss.backward()
+    assert all(p.grad is not None for p in backbone.parameters() if p.requires_grad)
+
+    # publishing to Hugging Face merges the adapters into the backbone
+    backbone.merge_and_unload()
+
+
+@pytest.mark.parametrize("family", ["Llama", "Qwen3_5", "Gemma3", "Gemma4"])
+@pytest.mark.parametrize("lora", [False, True])
+def test_trainable_weights_get_gradients(family, lora, tmp_path):
+    save_tiny_backbone(family, tmp_path)
+    cfg = get_tiny_backbone_cfg(tmp_path)
+    cfg.training.lora = lora
+    # matched by name, so this also names the norms of the vision tower
+    cfg.training.lora_unfreeze_layers = ("norm",)
+
+    backbone, _ = create_nlp_backbone(
+        cfg, model_class=transformers.AutoModelForCausalLM
+    )
+    if lora:
+        backbone = prepare_lora(cfg, backbone)
+
+    # DistributedDataParallel fails on trainable parameters without a gradient
+    input_ids = torch.tensor([[1, 4, 5, 2]])
+    backbone(input_ids=input_ids, labels=input_ids).loss.backward()
+    assert all(p.grad is not None for p in backbone.parameters() if p.requires_grad)
