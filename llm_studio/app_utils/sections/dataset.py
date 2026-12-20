@@ -315,7 +315,10 @@ async def dataset_import(
                     label="Kaggle API command",
                     placeholder="kaggle competitions download -c dataset",
                     required=True,
-                    tooltip="Kaggle API command to be executed",
+                    tooltip=(
+                        "Kaggle download command: kaggle competitions download, "
+                        "kaggle datasets download or kaggle kernels output"
+                    ),
                 ),
                 ui.textbox(
                     name="dataset/import/kaggle_access_key",

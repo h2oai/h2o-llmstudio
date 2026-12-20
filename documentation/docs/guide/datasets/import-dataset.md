@@ -120,7 +120,7 @@ Follow the relevant steps below to import a dataset to H2O LLM Studio.
             <ul>
             <li>
             <b>Kaggle API command: </b><br></br>
-            Enter the Kaggle API command that you want to execute.
+            Enter the Kaggle download command, for example <code>kaggle competitions download -c &lt;competition&gt;</code>, <code>kaggle datasets download -d &lt;owner&gt;/&lt;dataset&gt;</code> or <code>kaggle kernels output &lt;owner&gt;/&lt;kernel&gt;</code>. Other commands and options are not accepted.
             </li>
             <li>
             <b>Kaggle username: </b><br></br>
