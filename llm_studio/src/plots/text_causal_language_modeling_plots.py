@@ -155,11 +155,9 @@ def plot_validation_predictions(
             "Predicted Text": predicted_texts,
         }
     )
-    df[input_text_column_name] = df[input_text_column_name].apply(
-        format_for_markdown_visualization
-    )
-    df["Target Text"] = df["Target Text"].apply(format_for_markdown_visualization)
-    df["Predicted Text"] = df["Predicted Text"].apply(format_for_markdown_visualization)
+    if val_outputs.get("explanations") is not None:
+        df["Explanation"] = val_outputs["explanations"]
+    df = df.map(format_for_markdown_visualization)
 
     num_samples = len(df)
     if val_outputs.get("metrics") is not None:
@@ -178,9 +176,6 @@ def plot_validation_predictions(
 
     elif len(df) > 900:
         df = df.sample(n=900, random_state=42).reset_index(drop=True)
-
-    if val_outputs.get("explanations") is not None:
-        df["Explanation"] = val_outputs["explanations"]
 
     df.attrs["num_samples"] = num_samples
     path = os.path.join(cfg.output_directory, f"{mode}_viz.parquet")
@@ -211,6 +206,7 @@ def create_batch_prediction_df(
             .cpu()
             .numpy()
         ]
+        df["Answer Text"] = df["Answer Text"].apply(format_for_markdown_visualization)
     tokens_list = [
         tokenizer.convert_ids_to_tokens(input_ids)
         for input_ids in batch[ids_for_tokenized_text].detach().cpu().numpy()
