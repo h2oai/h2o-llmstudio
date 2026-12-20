@@ -3,7 +3,6 @@ import os
 from hac_playwright.pages.base import BasePage
 from playwright.sync_api import expect
 
-CLOUD_FILESYSTEM_PATH = "/mount/data/user/oasst"
 LOCAL_FILESYSTEM_PATH = os.path.join(os.getcwd(), "data/user/oasst")
 
 
@@ -22,7 +21,7 @@ class LLMStudioPage(BasePage):
     EXPERIMENT_DELETE_SELECTOR = "experiment/delete"
     EXPERIMENT_STATUS_SELECTOR = "[data-automation-key='status']"
     EXPERIMENT_INDEX_SELECTOR = "[data-automation-key='name']"
-    FILESYSTEM_SELECTOR = "dataset/import/local_path"
+    UPLOAD_SELECTOR = "dataset/import/local_upload"
     FILENAME_SELECTOR = "dataset/import/name"
     S3_BUCKET_SELECTOR = "dataset/import/s3_bucket"
     S3_ACCESS_KEY_SELECTOR = "dataset/import/s3_access_key"
@@ -65,14 +64,13 @@ class LLMStudioPage(BasePage):
         self.continue_button().click()
         self.continue_button().click()
 
-    def import_dataset_from_filesystem(self, filepath: str):
-        self.import_dataset("Local")
-        if "LOCAL_LOGIN" in os.environ:
-            path = f"{LOCAL_FILESYSTEM_PATH}/{filepath}"
-        else:
-            path = f"{CLOUD_FILESYSTEM_PATH}/{filepath}"
-        self.get_by_test_id(self.FILESYSTEM_SELECTOR).fill(path)
-        self.continue_button().click()
+    def import_dataset_from_upload(self, filepath: str):
+        # Re-selecting the default Upload source re-renders and drops the file
+        self.page.get_by_role("button", name="Import dataset").click()
+        self.get_by_test_id(self.UPLOAD_SELECTOR).set_input_files(
+            f"{LOCAL_FILESYSTEM_PATH}/{filepath}"
+        )
+        self.page.get_by_role("button", name="Upload!").click()
 
     def continue_button(self):
         return self.page.get_by_role("button", name="Continue")
