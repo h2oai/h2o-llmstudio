@@ -37,8 +37,8 @@ def view_datasets(llm_studio: LLMStudioPage, dataset_name: str):
 
 
 @when(parsers.parse("I upload dataset {filepath}"))
-def upload_dataset_using_filesystem(llm_studio: LLMStudioPage, filepath: str):
-    llm_studio.import_dataset_from_filesystem(filepath)
+def upload_dataset(llm_studio: LLMStudioPage, filepath: str):
+    llm_studio.import_dataset_from_upload(filepath)
 
 
 @when(parsers.parse("I name the dataset {dataset_name}"))
