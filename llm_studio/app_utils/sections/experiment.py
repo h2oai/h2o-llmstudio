@@ -47,6 +47,7 @@ from llm_studio.app_utils.utils import (
     get_ui_elements_for_cfg,
     get_unique_name,
     hf_repo_friendly_name,
+    load_problem_type_config,
     parse_ui_elements,
     remove_model_type,
     set_env,
@@ -60,7 +61,6 @@ from llm_studio.src.tooltips import tooltips
 from llm_studio.src.utils.config_utils import (
     GENERATION_PROBLEM_TYPES,
     NON_GENERATION_PROBLEM_TYPES,
-    load_config_py,
     load_config_yaml,
     save_config_yaml,
 )
@@ -475,12 +475,8 @@ async def experiment_start(q: Q) -> None:
             "experiment/start/cfg_file"
         ]
 
-        config_path = (
-            f"llm_studio/python_configs/{q.client['experiment/start/cfg_file']}"
-        )
-
-        q.client["experiment/start/cfg"] = load_config_py(
-            config_path=config_path, config_name="ConfigProblemBase"
+        q.client["experiment/start/cfg"] = load_problem_type_config(
+            q.client["experiment/start/cfg_file"]
         )
 
     q.client["experiment/start/dataset_prev"] = q.client["experiment/start/dataset"]

@@ -21,8 +21,10 @@ from llm_studio.app_utils.utils import (
     add_model_type,
     azure_download,
     azure_file_options,
+    check_problem_type,
     check_valid_upload_content,
     clean_error,
+    dataset_name_error,
     get_data_dir,
     get_dataset_elements,
     get_datasets,
@@ -35,6 +37,7 @@ from llm_studio.app_utils.utils import (
     h2o_drive_file_options,
     huggingface_download,
     kaggle_download,
+    load_problem_type_config,
     local_download,
     make_label,
     parse_ui_elements,
@@ -45,11 +48,7 @@ from llm_studio.app_utils.utils import (
 from llm_studio.app_utils.wave_utils import busy_dialog, ui_table_from_df
 from llm_studio.src.datasets.conversation_chain_handler import get_conversation_chains
 from llm_studio.src.tooltips import tooltips
-from llm_studio.src.utils.config_utils import (
-    load_config_py,
-    load_config_yaml,
-    save_config_yaml,
-)
+from llm_studio.src.utils.config_utils import load_config_yaml, save_config_yaml
 from llm_studio.src.utils.data_utils import (
     get_fill_columns,
     read_dataframe,
@@ -542,12 +541,8 @@ async def dataset_import(
                     q.client["dataset/import/cfg_file"], model_types[0][0]
                 )
             if not edit:
-                q.client["dataset/import/cfg"] = load_config_py(
-                    config_path=(
-                        f"llm_studio/python_configs/"
-                        f"{q.client['dataset/import/cfg_file']}"
-                    ),
-                    config_name="ConfigProblemBase",
+                q.client["dataset/import/cfg"] = load_problem_type_config(
+                    q.client["dataset/import/cfg_file"]
                 )
 
             option_items = get_dataset_elements(cfg=q.client["dataset/import/cfg"], q=q)
@@ -604,7 +599,9 @@ async def dataset_import(
         dataset_name = q.client["dataset/import/name"]
         original_name = q.client["dataset/import/original_name"]  # used in edit mode
         valid_dataset_name = get_unique_dataset_name(q, dataset_name)
-        if valid_dataset_name != dataset_name and not (
+        if name_error := dataset_name_error(dataset_name):
+            await dataset_import(q, 3, edit=edit, error=name_error)
+        elif valid_dataset_name != dataset_name and not (
             q.client["dataset/import/edit"] and dataset_name == original_name
         ):
             err = f"Dataset <strong>{dataset_name}</strong> already exists"
@@ -743,6 +740,9 @@ async def dataset_import(
             await clean_dashboard(q, mode="full")
             await dataset_import(q, step=2, error="Please enter all required fields!")
 
+        elif name_error := dataset_name_error(q.client["dataset/import/name"]):
+            await dataset_import(q, step=3, edit=True, error=name_error)
+
         else:
             folder_name = q.client["dataset/import/path"].split("/")[-1]
             new_folder = q.client["dataset/import/name"]
@@ -750,6 +750,7 @@ async def dataset_import(
             new_path = new_folder.join(act_path.rsplit(folder_name, 1))
 
             try:
+                check_problem_type(q.client["dataset/import/cfg_file"])
                 shutil.move(q.client["dataset/import/path"], new_path)
 
                 cfg = q.client["dataset/import/cfg"]
@@ -852,6 +853,10 @@ async def dataset_merge(q: Q, step, error=""):
             return
 
         datasets_df = q.client.app_db.get_datasets_df().set_index("path")
+        if target_dir not in datasets_df.index:
+            await dataset_merge(q, step=1, error="Please select an existing dataset")
+            return
+
         has_dataset_entry = current_dir in datasets_df.index
 
         if has_dataset_entry:
