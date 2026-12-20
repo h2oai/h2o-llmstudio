@@ -261,8 +261,11 @@ def s3_file_options(
 
         folder = "/".join(bucket_split[1:])
 
+        # Listing every key below a bucket root can block the app for minutes.
+        list_args = {"Prefix": f"{folder}/"} if folder else {"Delimiter": "/"}
+
         files = []
-        for s3_file in s3_bucket.objects.filter(Prefix=f"{folder}/"):
+        for s3_file in s3_bucket.objects.filter(**list_args):
             if s3_file.key == f"{folder}/":
                 continue
 
