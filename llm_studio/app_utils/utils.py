@@ -569,6 +569,38 @@ async def local_download(q: Q, filename: str) -> tuple[str, str]:
     return local_path, "".join(filename.split("/")[-1].split(".")[:-1])
 
 
+KAGGLE_SLUG = r"[A-Za-z0-9][A-Za-z0-9_.-]*"
+KAGGLE_DOWNLOADS = {
+    "competitions download": ("-c", KAGGLE_SLUG),
+    "datasets download": ("-d", f"{KAGGLE_SLUG}/{KAGGLE_SLUG}"),
+    "kernels output": ("-k", f"{KAGGLE_SLUG}/{KAGGLE_SLUG}"),
+}
+
+
+def kaggle_download_args(command: str) -> list[str]:
+    """Returns the kaggle arguments of a pasted Kaggle download command.
+
+    Accepts only a competition, dataset or kernel output download of a single
+    reference without further options, so the command can run nothing else.
+    """
+    tokens = command.split()
+    flag, pattern = KAGGLE_DOWNLOADS.get(" ".join(tokens[1:3]), (None, None))
+    if len(tokens) == 5 and tokens[3] == flag:
+        del tokens[3]
+    if (
+        pattern is None
+        or tokens[0] != "kaggle"
+        or len(tokens) != 4
+        or not re.fullmatch(pattern, tokens[3])
+    ):
+        raise ValueError(
+            "Unsupported Kaggle command. Use `kaggle competitions download "
+            "<competition>`, `kaggle datasets download <owner>/<dataset>` or "
+            "`kaggle kernels output <owner>/<kernel>`."
+        )
+    return tokens[1:]
+
+
 async def kaggle_download(
     q: Q, command: str, kaggle_access_key: str, kaggle_secret_key: str
 ) -> tuple[str, str]:
@@ -576,13 +608,16 @@ async def kaggle_download(
 
     Args:
         q: Q
-        command: kaggle api command
+        command: kaggle download command, see `kaggle_download_args`
         kaggle_access_key: kaggle access key
         kaggle_secret_key: kaggle secret key
 
     Returns:
         Download location path
     """
+
+    args = kaggle_download_args(command)
+    name = args[-1].split("/")[-1]
 
     kaggle_path = f"{get_data_dir(q)}/tmp"
     kaggle_path = get_valid_temp_data_folder(q, kaggle_path)
@@ -591,16 +626,15 @@ async def kaggle_download(
         shutil.rmtree(kaggle_path)
     os.makedirs(kaggle_path, exist_ok=True)
 
-    command_run = []
+    env = os.environ.copy()
     if kaggle_access_key != "":
-        command_run += ["env", f"KAGGLE_USERNAME={kaggle_access_key}"]
+        env["KAGGLE_USERNAME"] = kaggle_access_key
     if kaggle_secret_key != "":
-        command_run += ["env", f"KAGGLE_KEY={kaggle_secret_key}"]
-    command_run += command.split(" ") + ["-p", kaggle_path]
-    subprocess.run(command_run)
+        env["KAGGLE_KEY"] = kaggle_secret_key
+    subprocess.run(["kaggle", *args, "-p", kaggle_path], env=env, check=True)
 
     try:
-        zip_file = f"{kaggle_path}/{command.split(' ')[-1].split('/')[-1]}.zip"
+        zip_file = f"{kaggle_path}/{name}.zip"
         with zipfile.ZipFile(zip_file, "r") as zip_ref:
             zip_ref.extractall(kaggle_path)
         os.remove(zip_file)
@@ -616,7 +650,7 @@ async def kaggle_download(
 
             clean_macos_artifacts(kaggle_path)
 
-    return kaggle_path, "".join(command.split(" ")[-1].split("/")[-1])
+    return kaggle_path, name
 
 
 async def huggingface_download(
