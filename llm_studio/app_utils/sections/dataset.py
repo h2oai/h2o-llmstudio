@@ -23,7 +23,6 @@ from llm_studio.app_utils.utils import (
     azure_file_options,
     check_valid_upload_content,
     clean_error,
-    dir_file_table,
     get_data_dir,
     get_dataset_elements,
     get_datasets,
@@ -108,7 +107,6 @@ async def dataset_import(
 
         import_choices = [
             ui.choice("Upload", "Upload"),
-            ui.choice("Local", "Local"),
             ui.choice("S3", "AWS S3"),
             ui.choice("Azure", "Azure Datalake"),
             ui.choice("H2O-Drive", "H2O-Drive"),
@@ -271,45 +269,6 @@ async def dataset_import(
                 )
             ]
 
-        elif q.client["dataset/import/source"] == "Local":
-            current_path = (
-                q.client["dataset/import/local_path_current"]
-                if q.client["dataset/import/local_path_current"] is not None
-                else os.path.expanduser("~")
-            )
-
-            if q.args.__wave_submission_name__ == "dataset/import/local_path_list":
-                idx = int(q.args["dataset/import/local_path_list"][0])
-                options = q.client["dataset/import/local_path_list_last"]
-                new_path = os.path.abspath(os.path.join(current_path, options[idx]))
-                if os.path.exists(new_path):
-                    current_path = new_path
-
-            results_df = dir_file_table(current_path)
-            files_list = results_df[current_path].tolist()
-            q.client["dataset/import/local_path_list_last"] = files_list
-            q.client["dataset/import/local_path_current"] = current_path
-
-            items += [
-                ui.textbox(
-                    name="dataset/import/local_path",
-                    label="File location",
-                    value=current_path,
-                    required=True,
-                    tooltip="Location of file to be imported",
-                ),
-                ui_table_from_df(
-                    q=q,
-                    df=results_df,
-                    name="dataset/import/local_path_list",
-                    sortables=[],
-                    searchables=[],
-                    min_widths={current_path: "400"},
-                    link_col=current_path,
-                    height="calc(65vh)",
-                ),
-            ]
-
         elif q.client["dataset/import/source"] == "H2O-Drive":
             files = await h2o_drive_file_options(q)
 
@@ -458,11 +417,6 @@ async def dataset_import(
                         q.client["dataset/import/azure_container"],
                         q.client["dataset/import/azure_filename"],
                     )
-                elif q.client["dataset/import/source"] in ("Upload", "Local"):
-                    (
-                        q.client["dataset/import/path"],
-                        q.client["dataset/import/name"],
-                    ) = await local_download(q, q.client["dataset/import/local_path"])
                 elif q.client["dataset/import/source"] == "H2O-Drive":
                     (
                         q.client["dataset/import/path"],
@@ -1457,12 +1411,21 @@ async def dataset_import_uploaded_file(q: Q) -> None:
     )
     await q.site.unload(q.args["dataset/import/local_upload"][0])
     valid, error = check_valid_upload_content(local_path)
-    if valid:
-        q.args["dataset/import/local_path"] = local_path
-        q.client["dataset/import/local_path"] = q.args["dataset/import/local_path"]
-        await dataset_import(q, step=2)
-    else:
+    if not valid:
         await dataset_import(q, step=1, error=error)
+        return
+
+    try:
+        (
+            q.client["dataset/import/path"],
+            q.client["dataset/import/name"],
+        ) = await local_download(q, local_path)
+    except Exception:
+        logger.error("Dataset error:", exc_info=True)
+        await dataset_import(q, step=1, error="Dataset import failed.")
+        return
+
+    await dataset_import(q, step=2)
 
 
 async def dataset_delete_current_datasets(q: Q) -> None:

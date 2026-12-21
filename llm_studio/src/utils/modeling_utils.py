@@ -729,24 +729,8 @@ def save_predictions(
     val_df.to_csv(csv_preds_name, index=False, quoting=csv.QUOTE_ALL)
 
 
-def update_backbone_config(config: Any, cfg: DefaultConfigProblemBase):
-    if hasattr(config, "hidden_dropout_prob"):
-        config.hidden_dropout_prob = cfg.architecture.intermediate_dropout
-    if hasattr(config, "attention_probs_dropout_prob"):
-        config.attention_probs_dropout_prob = cfg.architecture.intermediate_dropout
-    if (
-        not hasattr(config, "hidden_dropout_prob")
-        and not hasattr(config, "attention_probs_dropout_prob")
-        and cfg.architecture.intermediate_dropout > 0
-    ):
-        logger.warning(
-            "Model config does not have dropout attributes. "
-            f"Ignoring Intermediate Dropout = {cfg.architecture.intermediate_dropout}."
-        )
-        cfg.architecture.intermediate_dropout = 0
-
-    tokenizer = get_tokenizer(cfg)
-
+def _sync_special_token_ids(config: Any, tokenizer: Any) -> None:
+    """Overwrites the special token ids of `config` with those of `tokenizer`."""
     # Transformers 5 removed shared token defaults from PretrainedConfig.
     if hasattr(config, "eos_token_id") and (
         config.eos_token_id != tokenizer.eos_token_id
@@ -771,6 +755,30 @@ def update_backbone_config(config: Any, cfg: DefaultConfigProblemBase):
         config.bos_token_id != tokenizer.bos_token_id
     ):
         config.bos_token_id = tokenizer.bos_token_id
+
+
+def update_backbone_config(config: Any, cfg: DefaultConfigProblemBase):
+    if hasattr(config, "hidden_dropout_prob"):
+        config.hidden_dropout_prob = cfg.architecture.intermediate_dropout
+    if hasattr(config, "attention_probs_dropout_prob"):
+        config.attention_probs_dropout_prob = cfg.architecture.intermediate_dropout
+    if (
+        not hasattr(config, "hidden_dropout_prob")
+        and not hasattr(config, "attention_probs_dropout_prob")
+        and cfg.architecture.intermediate_dropout > 0
+    ):
+        logger.warning(
+            "Model config does not have dropout attributes. "
+            f"Ignoring Intermediate Dropout = {cfg.architecture.intermediate_dropout}."
+        )
+        cfg.architecture.intermediate_dropout = 0
+
+    tokenizer = get_tokenizer(cfg)
+    _sync_special_token_ids(config, tokenizer)
+    # Composite configs keep token ids on their text config (text_config, or decoder for
+    # T5Gemma), and some, like Gemma 4, repeat eos_token_id on the top level.
+    if hasattr(config, "get_text_config") and config.get_text_config() is not config:
+        _sync_special_token_ids(config.get_text_config(), tokenizer)
 
     if "mpt-" in cfg.llm_backbone:
         config.init_device = cfg.environment._device
@@ -805,6 +813,27 @@ def set_generation_config(
 
     backbone.generation_config.transformers_version = transformers.__version__
     return backbone
+
+
+def _get_non_text_modules(backbone: torch.nn.Module) -> list[torch.nn.Module]:
+    """
+    Returns the modules next to the language model in composite (vision + text)
+    models, such as the vision tower. Text input never runs through them.
+    """
+    base_model: Any = backbone.base_model
+    language_model = getattr(base_model, "language_model", None)
+    if language_model is None:
+        return []
+    return [module for module in base_model.children() if module is not language_model]
+
+
+def _freeze_non_text_modules(backbone: torch.nn.Module) -> None:
+    """
+    Freezes the modules text input never runs through. Their weights get no gradient,
+    which makes DistributedDataParallel fail if they stay trainable.
+    """
+    for module in _get_non_text_modules(backbone):
+        module.requires_grad_(False)
 
 
 def create_nlp_backbone(cfg: DefaultConfigProblemBase, model_class=AutoModel) -> Any:
@@ -883,7 +912,9 @@ def create_nlp_backbone(cfg: DefaultConfigProblemBase, model_class=AutoModel) ->
         kwargs.pop("token", None)
         backbone = model_class.from_config(config, **kwargs)
 
-    if cfg.tokenizer._vocab_length > config.vocab_size:
+    # Composite (vision + text) configs such as Qwen3.5 or Gemma 4 keep vocab_size on
+    # their text config. For text-only models this is the config itself.
+    if cfg.tokenizer._vocab_length > config.get_text_config().vocab_size:
         logger.info(f"Resizing token embeddings to {cfg.tokenizer._vocab_length}")
         backbone.resize_token_embeddings(cfg.tokenizer._vocab_length)
 
@@ -927,38 +958,45 @@ def create_nlp_backbone(cfg: DefaultConfigProblemBase, model_class=AutoModel) ->
                 logger.info(f"Freezing layer: {name}")
                 param.requires_grad = False
 
+        _freeze_non_text_modules(backbone)
+
     if cfg.architecture.gradient_checkpointing:
         backbone.gradient_checkpointing_enable(
             gradient_checkpointing_kwargs={"use_reentrant": False}
         )
 
+    # The model's own text config has the resized vocab_size, and composite configs
+    # have the token ids only there.
+    text_config = backbone.config.get_text_config()
+
     # initialize the generation config
-    if hasattr(config, "eos_token_id") and (
-        backbone.generation_config.eos_token_id != config.eos_token_id
+    if hasattr(text_config, "eos_token_id") and (
+        backbone.generation_config.eos_token_id != text_config.eos_token_id
     ):
         logger.warning(
             "EOS token id not matching between generation config and tokenizer. "
             "Overwriting with tokenizer id."
         )
-        backbone.generation_config.eos_token_id = config.eos_token_id
-    if hasattr(config, "pad_token_id") and (
-        backbone.generation_config.pad_token_id != config.pad_token_id
+        backbone.generation_config.eos_token_id = text_config.eos_token_id
+    if hasattr(text_config, "pad_token_id") and (
+        backbone.generation_config.pad_token_id != text_config.pad_token_id
     ):
         logger.warning(
             "PAD token id not matching between generation config and tokenizer. "
             "Overwriting with tokenizer id."
         )
-        backbone.generation_config.pad_token_id = config.pad_token_id
+        backbone.generation_config.pad_token_id = text_config.pad_token_id
     # no warning needed as not used
-    if hasattr(config, "bos_token_id") and (
-        backbone.generation_config.bos_token_id != config.bos_token_id
+    if hasattr(text_config, "bos_token_id") and (
+        backbone.generation_config.bos_token_id != text_config.bos_token_id
     ):
-        backbone.generation_config.bos_token_id = config.bos_token_id
+        backbone.generation_config.bos_token_id = text_config.bos_token_id
 
     if cfg.problem_type not in NON_GENERATION_PROBLEM_TYPES:
         backbone = set_generation_config(backbone, cfg.prediction)
 
-    return backbone, config
+    # classification and regression heads are sized from text_config.vocab_size
+    return backbone, text_config
 
 
 # Adapted from https://github.com/huggingface/trl/blob/
@@ -1085,6 +1123,33 @@ class EnvVariableStoppingCriteria(StoppingCriteria):
         return should_stop
 
 
+def _get_lora_exclude_pattern(backbone: torch.nn.Module) -> str | None:
+    """
+    Returns a regex for the modules LoRA must not adapt even though their names may
+    match a target, or None if there are none:
+
+    - In composite (vision + text) models, everything next to the language model.
+      Text input never runs through it, so adapters there would get no gradient,
+      which makes DistributedDataParallel fail. PEFT cannot wrap some of these layers
+      anyway, such as Gemma4ClippableLinear.
+    - Grouped convolutions, such as the depthwise Conv1d of Qwen3.5, which PEFT
+      cannot merge.
+    """
+    names = {module: name for name, module in backbone.named_modules()}
+    patterns = [
+        rf"{re.escape(names[module])}(\..*)?"
+        for module in _get_non_text_modules(backbone)
+    ]
+    text_model = getattr(backbone.base_model, "language_model", backbone)
+    patterns += [
+        re.escape(names[module])
+        for module in text_model.modules()
+        if isinstance(module, (torch.nn.Conv1d, torch.nn.Conv2d, torch.nn.Conv3d))
+        and module.groups > 1
+    ]
+    return "|".join(patterns) or None
+
+
 def prepare_lora(cfg: DefaultConfigProblemBase, backbone):
     target_modules = (
         [
@@ -1112,11 +1177,16 @@ def prepare_lora(cfg: DefaultConfigProblemBase, backbone):
 
     logger.info(f"Lora module names: {target_modules}")
 
+    exclude_modules = _get_lora_exclude_pattern(backbone)
+    if exclude_modules:
+        logger.info(f"Excluding modules from LoRA: {exclude_modules}")
+
     lora_config = LoraConfig(
         use_dora=cfg.training.use_dora,
         r=cfg.training.lora_r,
         lora_alpha=cfg.training.lora_alpha,
         target_modules=target_modules,
+        exclude_modules=exclude_modules,
         lora_dropout=cfg.training.lora_dropout,
         bias="none",
         use_rslora=cfg.training.use_rslora,
@@ -1136,6 +1206,9 @@ def prepare_lora(cfg: DefaultConfigProblemBase, backbone):
         ):
             logger.info(f"Unfreezing layer: {name}")
             param.requires_grad = True
+
+    # an unfreeze_layer name such as "norm" also matches layers of the vision tower
+    _freeze_non_text_modules(backbone.get_base_model())
 
     trainable_params, all_param = backbone.get_nb_trainable_parameters()
     logger.info(f"Trainable parameters count: {trainable_params}")

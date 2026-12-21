@@ -261,8 +261,11 @@ def s3_file_options(
 
         folder = "/".join(bucket_split[1:])
 
+        # Listing every key below a bucket root can block the app for minutes.
+        list_args = {"Prefix": f"{folder}/"} if folder else {"Delimiter": "/"}
+
         files = []
-        for s3_file in s3_bucket.objects.filter(Prefix=f"{folder}/"):
+        for s3_file in s3_bucket.objects.filter(**list_args):
             if s3_file.key == f"{folder}/":
                 continue
 
@@ -2126,19 +2129,6 @@ def get_frame_stats(frame):
             stats[col] = stats[col].astype(int)
 
     return stats
-
-
-def dir_file_table(current_path: str) -> pd.DataFrame:
-    results = [".."]
-    try:
-        if os.path.isdir(current_path):
-            files = os.listdir(current_path)
-            files = sorted([f for f in files if not f.startswith(".")], key=str.lower)
-            results.extend(files)
-    except Exception:
-        logger.error(f"Error while listing folder '{current_path}':", exc_info=True)
-
-    return pd.DataFrame({current_path: results})
 
 
 def get_download_link(q: Q, artifact_path):

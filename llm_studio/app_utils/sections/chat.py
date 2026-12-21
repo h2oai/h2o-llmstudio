@@ -255,10 +255,14 @@ def load_cfg_model_tokenizer(
         load_checkpoint(cfg, model, strict=False)
 
     if device == "cpu_shard":
+        # LoRA weights cannot be merged when a layer is split across devices.
+        no_split_modules = list(model.backbone._no_split_modules)
         max_memory = get_balanced_memory(
-            model,
+            model, no_split_module_classes=no_split_modules
         )
-        device_map = infer_auto_device_map(model, max_memory=max_memory)
+        device_map = infer_auto_device_map(
+            model, max_memory=max_memory, no_split_module_classes=no_split_modules
+        )
         model = dispatch_model(
             model,
             device_map=device_map,
