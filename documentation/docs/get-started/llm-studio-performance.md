@@ -8,8 +8,8 @@ Setting up and running H2O LLM Studio requires the following minimal [prerequisi
 The following metrics were measured. 
 
 - **Hardware setup:** The type and number of computing devices used to train the model.
-- **LLM backbone:** The underlying architecture of the language model. For more information, see [LLM backbone](concepts.md#llm-backbone).
-- **Quantization:** A technique used to reduce the size and memory requirements of the model. For more information, see [Quantization](concepts.md#quantization).
+- **LLM backbone:** The underlying architecture of the language model. For more information, see [LLM backbone](../concepts.md#llm-backbone).
+- **Quantization:** A technique used to reduce the size and memory requirements of the model. For more information, see [Quantization](../concepts.md#quantization).
 - **Train**: The amount of time it took to train the model in hours and minutes.
 - **Validation:** The amount of time it took to validate the mode in hours and minutes. 
 
