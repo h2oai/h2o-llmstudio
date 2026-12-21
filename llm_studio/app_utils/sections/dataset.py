@@ -98,6 +98,10 @@ async def dataset_import(
 
     await clean_dashboard(q, mode="full")
     q.client["nav/active"] = "dataset/import"
+    if q.client["dataset/import/name"]:
+        q.client["dataset/import/name"] = q.client["dataset/import/name"].replace(
+            "/", "-"
+        )
     if step == 1:  # select import data source
         q.page["dataset/import"] = ui.form_card(box="content", items=[])
         q.client.delete_cards.add("dataset/import")
