@@ -40,6 +40,7 @@ from llm_studio.python_configs.base import DefaultConfigProblemBase
 from llm_studio.src import possible_values
 from llm_studio.src.utils.config_utils import (
     _get_type_annotation_error,
+    load_config_py,
     load_config_yaml,
     parse_cfg_dataclass,
     save_config_yaml,
@@ -857,6 +858,39 @@ def get_model_types(problem_type: str) -> list[tuple[str, str]]:
     return model_types
 
 
+def check_problem_type(cfg_file: str) -> None:
+    """Raises if cfg_file is not a problem type offered in the app.
+
+    Args:
+        cfg_file: problem type, optionally including the model type
+    """
+
+    cfg_files = [
+        add_model_type(problem_type, model_type)
+        for problem_type, _ in get_problem_types()
+        for model_type in ["", *(m for m, _ in get_model_types(problem_type))]
+    ]
+    if cfg_file not in cfg_files:
+        raise ValueError("Unknown problem type")
+
+
+def load_problem_type_config(cfg_file: str) -> DefaultConfigProblemBase:
+    """Loads the python config of a problem type offered in the app.
+
+    Args:
+        cfg_file: problem type, optionally including the model type
+
+    Returns:
+        Loaded config class
+    """
+
+    check_problem_type(cfg_file)
+    return load_config_py(
+        config_path=f"llm_studio/python_configs/{cfg_file}",
+        config_name="ConfigProblemBase",
+    )
+
+
 def get_dataset(
     k: str,
     v: Any,
@@ -1533,6 +1567,14 @@ def parse_ui_elements(
             if isinstance(type_annotations[k], str) and isinstance(value, list):
                 # fix for combobox outputting custom values as list in wave 0.22
                 value = value[0]
+            if (
+                pre == "dataset/import/cfg/"
+                and k in default_cfg.dataset_folder_keys
+                and value not in (None, "", "None")
+            ):
+                dataset_path = os.path.realpath(q.client["dataset/import/path"])
+                if not os.path.realpath(value).startswith(dataset_path + os.sep):
+                    raise ValueError(f"{make_label(k)} is not a file of the dataset")
             setattr(cfg, k, value)
         elif dataclasses.is_dataclass(v):
             setattr(cfg, k, parse_ui_elements(cfg=v, q=q, limit=limit, pre=pre))
@@ -2262,6 +2304,16 @@ def get_unique_dataset_name(q, dataset_name, include_all_folders=True):
         existing_names.extend(os.listdir(get_data_dir(q)))
 
     return get_unique_name(dataset_name, existing_names)
+
+
+def dataset_name_error(dataset_name: str) -> str:
+    """Returns an error message if the dataset name cannot be used as folder name."""
+    if any(part in dataset_name for part in ("/", "\\", "..")):
+        return (
+            f"Dataset name <strong>{dataset_name}</strong> must not contain "
+            "'/', '\\' or '..'"
+        )
+    return ""
 
 
 def get_valid_temp_data_folder(q: Q, folder_path: str) -> str:
