@@ -938,14 +938,18 @@ async def experiment_rename_ui_workflow(q: Q):
     await experiment_rename_form(q)
 
 
+def renamed_experiment_path(path: str, new_name: str) -> str:
+    return os.path.join(os.path.dirname(os.path.normpath(path)), new_name)
+
+
 async def experiment_rename_action(q, experiment, new_name):
     """Rename experiment with `current_id` id in DB to `new_name`"""
 
     old_name = experiment.name
     old_path = experiment.path
-    new_path = old_path.replace(old_name, new_name)
+    new_path = renamed_experiment_path(old_path, new_name)
 
-    if old_path != new_path:
+    if old_name != new_name:
         old_exp_path = f"{old_path}"
         exp_path = f"{new_path}"
         logger.info(f"Renaming {old_exp_path} to {exp_path}")

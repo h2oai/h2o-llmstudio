@@ -5,6 +5,7 @@ from types import SimpleNamespace
 import pandas as pd
 import pytest
 
+from llm_studio.app_utils.sections import project
 from llm_studio.app_utils.sections.experiment import experiment_rename_action
 from llm_studio.src.utils.disk_kv import Cache
 
@@ -122,3 +123,51 @@ def test_rename_charts_resolve_for_various_names(tmp_path, new_name) -> None:
     with Cache(os.path.join(new_path, CHARTS_CACHE)) as cache:
         for path in cache["df"].values():
             assert os.path.exists(path)
+
+
+def test_rename_keeps_parent_when_name_matches_parent(tmp_path) -> None:
+    experiment = _make_experiment(tmp_path, "user")
+    q, renames = _make_q()
+
+    _run_async(experiment_rename_action(q, experiment, "bob"))
+
+    new_path = os.path.join(str(tmp_path), "output", "user", "bob")
+    assert os.path.isdir(new_path)
+    assert not os.path.exists(os.path.join(str(tmp_path), "output", "bob"))
+    assert renames == [(1, "bob", new_path)]
+
+
+@pytest.mark.parametrize(
+    "new_name, expected", [("../../escape", "..-..-escape"), ("a/b", "a-b")]
+)
+def test_rename_workflow_keeps_experiment_in_output_dir(
+    tmp_path, monkeypatch, new_name, expected
+) -> None:
+    experiment = _make_experiment(tmp_path, "old-name")
+    renames = []
+
+    class Client(dict):
+        app_db = SimpleNamespace(
+            get_experiment=lambda _: experiment,
+            get_experiments_df=lambda: pd.DataFrame({"id": [1]}),
+            rename_experiment=lambda *args: renames.append(args),
+        )
+
+    async def noop(q):
+        pass
+
+    monkeypatch.setattr(
+        project, "get_experiments_status", lambda df: (["finished"], [""])
+    )
+    monkeypatch.setattr(project, "list_current_experiments", noop)
+    q = SimpleNamespace(
+        args={"experiment/rename/name": new_name},
+        client=Client({"experiment/rename/id": 1}),
+    )
+
+    _run_async(project.experiment_rename_action_workflow(q))
+
+    new_path = os.path.join(str(tmp_path), "output", "user", expected)
+    assert os.path.isdir(new_path)
+    assert sorted(os.listdir(tmp_path)) == ["output"]
+    assert renames == [(1, expected, new_path)]
