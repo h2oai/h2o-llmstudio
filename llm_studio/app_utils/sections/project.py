@@ -9,6 +9,7 @@ from llm_studio.app_utils.sections.experiment import (
     experiment_rename_action,
     experiment_rename_form,
     get_table_and_message_item_indices,
+    renamed_experiment_path,
 )
 from llm_studio.app_utils.utils import get_experiments_status
 
@@ -21,9 +22,10 @@ async def experiment_rename_action_workflow(q: Q):
 
     new_name = q.client["experiment/rename/name"]
     if new_name and new_name.strip():
+        new_name = new_name.replace("/", "-")
         current_id = q.client["experiment/rename/id"]
         experiment = q.client.app_db.get_experiment(current_id)
-        new_path = experiment.path.replace(experiment.name, new_name)
+        new_path = renamed_experiment_path(experiment.path, new_name)
 
         experiment_df = q.client.app_db.get_experiments_df()
         experiment_df["status"], experiment_df["info"] = get_experiments_status(
