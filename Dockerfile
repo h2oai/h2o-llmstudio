@@ -33,8 +33,9 @@ ENV PATH=$CUDA_HOME/bin:$PATH
 ENV LD_LIBRARY_PATH=$CUDA_HOME/lib64
 
 # Install uv and python dependencies. Unused native libraries are removed:
-# pyarrow Flight bundles gRPC, OpenSSL and a hardcoded certificate, and Pillow's
-# FreeType font support bundles a vulnerable Brotli decoder.
+# pyarrow Flight bundles gRPC, OpenSSL and a hardcoded certificate, Pillow's
+# FreeType font support bundles a vulnerable Brotli decoder, and Pillow's ImageMath
+# can crash the process.
 RUN curl -LsSf https://astral.sh/uv/0.13.7/install.sh | sh
 RUN --mount=type=bind,src=pyproject.toml,target=pyproject.toml \
     --mount=type=bind,src=uv.lock,target=uv.lock \
@@ -42,6 +43,7 @@ RUN --mount=type=bind,src=pyproject.toml,target=pyproject.toml \
     && cd /workspace/.venv/lib/python3.12/site-packages \
     && rm pyarrow/*flight*.so* \
     PIL/_imagingft*.so \
+    PIL/_imagingmath*.so \
     pillow.libs/libfreetype-*.so* \
     pillow.libs/libharfbuzz-*.so* \
     pillow.libs/libbrotli*.so*
