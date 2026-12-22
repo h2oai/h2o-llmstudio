@@ -1,5 +1,6 @@
 import csv
 import gc
+import inspect
 import logging
 import os
 import re
@@ -905,6 +906,8 @@ def create_nlp_backbone(cfg: DefaultConfigProblemBase, model_class=AutoModel) ->
             revision=cfg.environment.huggingface_branch,
             config=config,
             quantization_config=quantization_config,
+            # the default downloads and runs compiled kernels from the Hugging Face Hub
+            use_kernels=False,
             **kwargs,
         )
         logger.info(f"Loaded {cfg.llm_backbone}.")
@@ -994,6 +997,11 @@ def create_nlp_backbone(cfg: DefaultConfigProblemBase, model_class=AutoModel) ->
 
     if cfg.problem_type not in NON_GENERATION_PROBLEM_TYPES:
         backbone = set_generation_config(backbone, cfg.prediction)
+        if not _supports_kv_cache(backbone):
+            logger.warning(
+                "The model code does not support the KV cache of this Transformers "
+                "version. Generation runs without cache and is slower."
+            )
 
     # classification and regression heads are sized from text_config.vocab_size
     return backbone, text_config
@@ -1249,6 +1257,17 @@ def forward(backbone, input_ids, attention_mask):
     return output
 
 
+def _supports_kv_cache(backbone) -> bool:
+    """
+    Transformers passes the KV cache as `cache`. Remote code that still expects
+    `past_key_values` ignores it and would generate wrong text.
+    """
+    if isinstance(backbone, PeftModel):
+        backbone = backbone.get_base_model()
+    parameters = inspect.signature(backbone.forward).parameters
+    return "cache" in parameters or "past_key_values" not in parameters
+
+
 def generate(
     backbone, batch, cfg: DefaultConfigProblemBase, streamer, remove_prompt=True
 ):
@@ -1278,8 +1297,9 @@ def generate(
             EnvVariableStoppingCriteria(),
         ]
     )
-    # force to use cache and disable gradient checkpointing if enabled
-    backbone.config.use_cache = True
+    # use cache if possible and disable gradient checkpointing if enabled
+    use_cache = _supports_kv_cache(backbone)
+    backbone.config.use_cache = use_cache
     if cfg.architecture.gradient_checkpointing:
         backbone.gradient_checkpointing_disable()
     transformers_logging.set_verbosity_error()
@@ -1290,7 +1310,7 @@ def generate(
         stopping_criteria=stopping_criteria,
         renormalize_logits=True,
         return_dict_in_generate=False,
-        use_cache=True,
+        use_cache=use_cache,
         streamer=streamer,
     )
     transformers_logging.set_verbosity(verbosity)
