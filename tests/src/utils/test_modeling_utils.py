@@ -15,6 +15,7 @@ from llm_studio.src.utils.modeling_utils import (
     _load_model_weights,
     check_disk_space,
     create_nlp_backbone,
+    generate,
     load_checkpoint,
     prepare_lora,
     save_checkpoint,
@@ -384,3 +385,41 @@ def test_trainable_weights_get_gradients(family, lora, tmp_path):
     input_ids = torch.tensor([[1, 4, 5, 2]])
     backbone(input_ids=input_ids, labels=input_ids).loss.backward()
     assert all(p.grad is not None for p in backbone.parameters() if p.requires_grad)
+
+
+class OldCacheNameLlama(transformers.LlamaForCausalLM):
+    """Mimics remote code written before Transformers 5.24 renamed the KV cache."""
+
+    def forward(self, input_ids=None, past_key_values=None, **kwargs):
+        kwargs.pop("cache", None)
+        return super().forward(input_ids=input_ids, cache=past_key_values, **kwargs)
+
+
+@pytest.mark.parametrize("lora", [False, True])
+def test_generate_with_old_cache_name(lora, tmp_path):
+    save_tiny_backbone("Llama", tmp_path)
+    cfg = get_tiny_backbone_cfg(tmp_path)
+    cfg.prediction.min_length_inference = cfg.prediction.max_length_inference = 12
+    input_ids = torch.tensor([[1, 4, 5, 2, 5, 4]])
+    batch = {
+        "prompt_input_ids": input_ids,
+        "prompt_attention_mask": torch.ones_like(input_ids),
+    }
+
+    outputs = []
+    for model_class in (transformers.LlamaForCausalLM, OldCacheNameLlama):
+        backbone, _ = create_nlp_backbone(cfg, model_class=model_class)
+        if lora:
+            backbone = prepare_lora(cfg, backbone)
+        outputs.append(generate(backbone.eval(), batch, cfg, streamer=None))
+
+    assert torch.equal(*outputs)
+
+
+def test_create_nlp_backbone_does_not_load_hub_kernels(tmp_path):
+    save_tiny_backbone("Llama", tmp_path)
+    backbone, _ = create_nlp_backbone(
+        get_tiny_backbone_cfg(tmp_path),
+        model_class=transformers.AutoModelForCausalLM,
+    )
+    assert not backbone.use_kernels
