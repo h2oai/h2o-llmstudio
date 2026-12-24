@@ -176,12 +176,17 @@ def start_process(
         cmd.append("-Q")
         cmd.append(",".join([str(x) for x in process_queue]))
 
+    # Read the memory before the start: if this fails, no process is left running that
+    # the caller does not know about.
+    memory_used, memory_total = get_memory_usage()
+    logger.info(
+        f"Percentage of RAM memory used: {round(memory_used / memory_total * 100, 1)}"
+    )
+
     p = subprocess.Popen(
         cmd,
         env=env,
     )
-
-    logger.info(f"Percentage of RAM memory used: {psutil.virtual_memory().percent}")
 
     return p
 
@@ -2357,32 +2362,49 @@ def get_gpu_usage() -> float:
     return usage * 100.0
 
 
-def _read_cgroup_int(path: str) -> int | None:
+def _read_cgroup_int(path: str, allow_max: bool = False) -> int | None:
     """Reads a single integer from a cgroup file.
 
-    Returns None if the file does not exist or does not hold a number,
-    e.g. "max", which cgroup v2 uses for "no limit".
+    cgroup v2 writes "max" instead of a number if there is no limit. This is returned
+    as None if `allow_max` is set.
+
+    Raises:
+        OSError: if the file cannot be read
+        ValueError: if the file does not hold a number
     """
 
-    try:
-        with open(path) as f:
-            return int(f.read().strip())
-    except (OSError, ValueError):
+    with open(path) as f:
+        text = f.read().strip()
+    if allow_max and text == "max":
         return None
-
-
-def _read_cgroup_stat(path: str, key: str) -> int:
-    """Reads the value of a `key value` line of a cgroup stat file, 0 if missing."""
-
     try:
-        with open(path) as f:
-            for line in f:
-                name, _, value = line.partition(" ")
-                if name == key:
-                    return int(value)
-    except (OSError, ValueError):
-        pass
-    return 0
+        return int(text)
+    except ValueError:
+        raise ValueError(f"Expected a number in {path}, found '{text}'") from None
+
+
+def _read_cgroup_stat(path: str, keys: tuple[str, ...]) -> int:
+    """Adds up the values of the given keys of a cgroup stat file (`key value` lines).
+
+    Raises:
+        OSError: if the file cannot be read
+        ValueError: if one of the keys is missing or does not have a number as value
+    """
+
+    values = {}
+    with open(path) as f:
+        for line in f:
+            name, _, value = line.partition(" ")
+            if name in keys:
+                values[name] = value.strip()
+
+    total = 0
+    for key in keys:
+        try:
+            total += int(values[key])
+        except (KeyError, ValueError):
+            raise ValueError(f"Expected a number for '{key}' in {path}") from None
+    return total
 
 
 def get_memory_usage(cgroup_root: str = "/sys/fs/cgroup") -> tuple[int, int]:
@@ -2390,37 +2412,54 @@ def get_memory_usage(cgroup_root: str = "/sys/fs/cgroup") -> tuple[int, int]:
 
     `psutil` always reports the memory of the whole machine. Inside a container with
     a memory limit, the limit and the usage of the container are read from its cgroup
-    instead (cgroup v2 first, then v1). Without a limit, `psutil` is used.
+    instead (cgroup v2 first, then v1). Without a memory limit, `psutil` is used.
+
+    The used memory does not include the file cache (for example of loaded model
+    files). The kernel can reclaim it at any time, and `psutil` does not count it as
+    used either.
 
     Args:
         cgroup_root: directory the cgroup of the container is mounted at
 
     Returns:
         Tuple of used and total memory in bytes
+
+    Raises:
+        OSError: if there is a memory limit, but its usage cannot be read
+        ValueError: if a cgroup file does not have the expected content
     """
 
     host = psutil.virtual_memory()
 
-    # (limit, usage, stat file, key of the inactive file cache in the stat file)
+    # (limit, usage and stat file, keys of the file cache in the stat file)
     cgroup_files = (
-        ("memory.max", "memory.current", "memory.stat", "inactive_file"),
+        (
+            "memory.max",
+            "memory.current",
+            "memory.stat",
+            ("inactive_file", "active_file"),
+        ),
         (
             "memory/memory.limit_in_bytes",
             "memory/memory.usage_in_bytes",
             "memory/memory.stat",
-            "total_inactive_file",
+            ("total_inactive_file", "total_active_file"),
         ),
     )
-    for limit_file, usage_file, stat_file, inactive_key in cgroup_files:
-        limit = _read_cgroup_int(os.path.join(cgroup_root, limit_file))
+    for limit_file, usage_file, stat_file, cache_keys in cgroup_files:
+        limit_path = os.path.join(cgroup_root, limit_file)
+        try:
+            limit = _read_cgroup_int(limit_path, allow_max=True)
+        except FileNotFoundError:
+            continue  # this version of cgroups is not in use
+
+        # cgroup v2 writes "max" and cgroup v1 a huge number if there is no limit
+        if limit is None or limit >= host.total:
+            break
+
         usage = _read_cgroup_int(os.path.join(cgroup_root, usage_file))
-        # cgroup v1 reports a huge number instead of "max" if there is no limit
-        if limit is None or usage is None or limit >= host.total:
-            continue
-        # The cgroup usage includes the file cache. Like `docker stats`, do not count
-        # the part of it that the kernel can drop again at any time.
-        inactive = _read_cgroup_stat(os.path.join(cgroup_root, stat_file), inactive_key)
-        return max(usage - inactive, 0), limit
+        cache = _read_cgroup_stat(os.path.join(cgroup_root, stat_file), cache_keys)
+        return max(usage - cache, 0), limit
 
     return host.used, host.total
 
