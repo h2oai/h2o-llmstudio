@@ -264,7 +264,14 @@ class CustomDataset(Dataset):
         if not cfg.prediction.metric == "Perplexity":
             output = self.clean_output(output, cfg)
 
-        output["target_text"] = self.conversation_chain_handler.answers
+        # in case limit_chained_samples is True, only last answer is predicted
+        end_conversation_ids = (
+            self.conversation_chain_handler.get_conversation_end_ids()
+        )
+        output["target_text"] = [
+            self.conversation_chain_handler.answers[idx] for idx in end_conversation_ids
+        ]
+        df = df.iloc[end_conversation_ids]
 
         metric_func, _, _ = cfg.prediction.metric_class.get(cfg.prediction.metric)
 
