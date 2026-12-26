@@ -119,6 +119,67 @@ def test_sanity_check_raises_error():
 
 
 @pytest.fixture
+def chained_df():
+    return pd.DataFrame(
+        {
+            "id": ["a", "b", "c"],
+            "parent_id": [None, "a", None],
+            "prompt": ["prompt a", "prompt b", "prompt c"],
+            "answer": ["answer a", "answer b", "answer c"],
+        }
+    )
+
+
+def get_chained_dataset(df, metric, limit_chained_samples):
+    cfg = ConfigProblemBase(
+        dataset=ConfigNLPCausalLMDataset(
+            prompt_column=("prompt",),
+            answer_column="answer",
+            parent_id_column="parent_id",
+            limit_chained_samples=limit_chained_samples,
+        ),
+    )
+    cfg.prediction.metric = metric
+    cfg.tokenizer._stop_words = []
+    with patch(
+        "llm_studio.src.datasets.text_causal_language_modeling_ds.get_tokenizer"
+    ):
+        return CustomDataset(df, cfg, mode="validation"), cfg
+
+
+@pytest.mark.parametrize(
+    "limit_chained_samples, expected_ids",
+    [(True, ["b", "c"]), (False, ["a", "b", "c"])],
+)
+def test_postprocess_output_scores_predicted_answers(
+    chained_df, limit_chained_samples, expected_ids
+):
+    dataset, cfg = get_chained_dataset(chained_df, "BLEU", limit_chained_samples)
+    output = {"predicted_text": np.array([f"answer {idx}" for idx in expected_ids])}
+
+    output = dataset.postprocess_output(cfg, chained_df, output)
+
+    assert output["target_text"] == [f"answer {idx}" for idx in expected_ids]
+    assert output["metrics"] == pytest.approx([100.0] * len(expected_ids))
+
+
+def test_postprocess_output_sends_last_prompts_to_gpt_metric(chained_df):
+    dataset, cfg = get_chained_dataset(chained_df, "GPT", limit_chained_samples=True)
+    metric = MagicMock(return_value=(np.array([1.0, 1.0]), ["", ""]))
+
+    with patch.object(
+        cfg.prediction.metric_class, "get", return_value=(metric, "max", "mean")
+    ):
+        dataset.postprocess_output(
+            cfg, chained_df, {"predicted_text": np.array(["answer b", "answer c"])}
+        )
+
+    _, results, val_df = metric.call_args.args
+    assert val_df["prompt"].tolist() == ["prompt b", "prompt c"]
+    assert results["target_text"] == ["answer b", "answer c"]
+
+
+@pytest.fixture
 def mock_auto_tokenizer():
     # from
     # https://github.com/deepset-ai/haystack/blob/b5aef24a7ebac55cb4ba492baf81a85598700b94/test/conftest.py#L908
