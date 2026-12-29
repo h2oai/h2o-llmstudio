@@ -26,11 +26,16 @@ def navigation_zone() -> ui.Zone:
     return zone
 
 
-def card_zones(mode: str | None = "full") -> list[ui.Zone]:
+def chart_box(index: int) -> str:
+    return f"chart_{index}"
+
+
+def card_zones(mode: str | None = "full", chart_count: int = 4) -> list[ui.Zone]:
     """Specifies for certain modes the layout zones
 
     Args:
         mode: mode for layout zones
+        chart_count: number of charts in the two-column layout
 
     Returns:
         List of zones
@@ -144,24 +149,18 @@ def card_zones(mode: str | None = "full") -> list[ui.Zone]:
                         size="min(calc(100% - 180px), 87%)",
                         zones=[
                             ui.zone("nav2", size="62px"),
-                            ui.zone(
-                                "first_row",
-                                size="max(calc((100vh - 222px)*0.5), 300px)",
-                                direction=ui.ZoneDirection.ROW,
-                                zones=[
-                                    ui.zone("top_left", size="50%"),
-                                    ui.zone("top_right", size="50%"),
-                                ],
-                            ),
-                            ui.zone(
-                                "second_row",
-                                size="max(calc((100vh - 222px)*0.5), 300px)",
-                                direction=ui.ZoneDirection.ROW,
-                                zones=[
-                                    ui.zone("bottom_left", size="50%"),
-                                    ui.zone("bottom_right", size="50%"),
-                                ],
-                            ),
+                            *[
+                                ui.zone(
+                                    f"chart_row_{index // 2}",
+                                    size="max(calc((100vh - 222px)*0.5), 300px)",
+                                    direction=ui.ZoneDirection.ROW,
+                                    zones=[
+                                        ui.zone(chart_box(index), size="50%"),
+                                        ui.zone(chart_box(index + 1), size="50%"),
+                                    ],
+                                )
+                                for index in range(0, max(4, chart_count), 2)
+                            ],
                             ui.zone("footer", size="80px"),
                         ],
                     ),

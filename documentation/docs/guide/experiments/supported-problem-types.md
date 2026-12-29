@@ -2,7 +2,7 @@
 
 ## Overview
 
-H2O LLM Studio supports various problem types that allow users to fine-tune models for different tasks. The five supported problem types are explained below.
+H2O LLM Studio supports various problem types that allow users to fine-tune models for different tasks. The supported problem types are explained below.
 
 ## Causal language modeling 
 
@@ -28,3 +28,6 @@ H2O LLM Studio supports various problem types that allow users to fine-tune mode
 
 - **Description:** The DPO modeling is used to fine-tune large language models using Direct Preference Optimization (DPO), a method that helps large, unsupervised language models better match human preferences using a simple classification approach. 
 
+## Unpaired KTO modeling
+
+Use [unpaired KTO](./unpaired-kto.md) to train a causal language model from individual responses labeled as desirable or undesirable.

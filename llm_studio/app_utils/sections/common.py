@@ -14,7 +14,9 @@ async def meta(q: Q) -> None:
         q.client["keep_meta"] = False
         return
 
-    zones = card_zones(mode=q.client["mode_curr"])
+    zones = card_zones(
+        mode=q.client["mode_curr"], chart_count=q.client["chart_count"] or 4
+    )
 
     if q.client["notification_bar"]:
         notification_bar = ui.notification_bar(
@@ -195,6 +197,7 @@ async def clean_dashboard(q: Q, mode: str = "full", exclude: list[str] = []):
         if card_name not in exclude:
             del q.page[card_name]
 
+    q.client["chart_count"] = 4
     q.page["meta"].layouts[0].zones = card_zones(mode=mode)
     q.client["mode_curr"] = mode
     q.client["notification_bar"] = None

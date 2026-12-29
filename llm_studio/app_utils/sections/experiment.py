@@ -21,6 +21,7 @@ import transformers
 import yaml
 from h2o_wave import Q, data, ui
 
+from llm_studio.app_utils.cards import chart_box
 from llm_studio.app_utils.config import default_cfg
 from llm_studio.app_utils.hugging_face_utils import (
     get_chat_template,
@@ -29,6 +30,7 @@ from llm_studio.app_utils.hugging_face_utils import (
 )
 from llm_studio.app_utils.sections.chat import chat_tab, load_cfg_model_tokenizer
 from llm_studio.app_utils.sections.common import clean_dashboard
+from llm_studio.app_utils.unpaired_kto_charts import KTO_CHARTS, chart_view
 from llm_studio.app_utils.utils import (
     GridCheckError,
     add_model_type,
@@ -848,7 +850,9 @@ async def experiment_compare(q: Q, selected_rows: list):
         for experiment_id in experiment_ids:
             experiment = q.client.app_db.get_experiment(experiment_id)
             experiment_path = experiment.path
-            charts.append(load_charts(experiment_path))
+            charts.append(
+                chart_view(load_charts(experiment_path), experiment.config_file)
+            )
             current_name = f" {experiment.name}"
             experiment_names.append(current_name)
 
@@ -1143,7 +1147,7 @@ async def experiment_display(q: Q) -> None:
     q.client.delete_cards.add("experiment/display/tab")
 
     if q.client["experiment/display/tab"] == "experiment/display/charts":
-        await charts_tab(q, [charts], [""])
+        await charts_tab(q, [chart_view(charts, experiment.config_file)], [""])
     elif q.client["experiment/display/tab"] in [
         "experiment/display/train_data_insights",
         "experiment/display/validation_prediction_insights",
@@ -1521,6 +1525,7 @@ def subsample(key1, key2, value, max_plot_points=1000):
     act_plot_points = len(value["steps"])
     if act_plot_points > max_plot_points:
         stride = int(np.ceil(act_plot_points / max_plot_points))
+        value = value.copy()
         value["steps"] = value["steps"][::stride]
         value["values"] = value["values"][::stride]
         logger.info(
@@ -1550,9 +1555,8 @@ def unite_validation_metric_charts(charts_list):
 async def charts_tab(q, charts_list, legend_labels):
     charts_list = unite_validation_metric_charts(charts_list)
 
-    box = ["top_left", "top_right", "bottom_left", "bottom_right"]
     cnt = 0
-    for k1 in ["meta", "train", "validation"]:
+    for k1 in ["meta", "train", "validation", "kto"]:
         if all([k1 not in charts for charts in charts_list]):
             continue
 
@@ -1568,12 +1572,17 @@ async def charts_tab(q, charts_list, legend_labels):
         else:
             list_all_second_keys = list(all_second_keys)
 
+        if k1 == "kto":
+            list_all_second_keys = [key for key in KTO_CHARTS if key in all_second_keys]
+
         for k2 in list_all_second_keys:
             logger.info(f"{k1} {k2}")
 
             items = []
 
-            if k1 == "meta" and k2 == "lr":
+            if k1 == "kto":
+                title, tooltip = KTO_CHARTS[k2]
+            elif k1 == "meta" and k2 == "lr":
                 tooltip = "Current learning rate throughout the training process."
             elif k1 == "train" and k2 == "loss":
                 tooltip = (
@@ -1593,9 +1602,10 @@ async def charts_tab(q, charts_list, legend_labels):
             else:
                 continue
 
-            title = f"{k1} {k2}".upper().replace("META LR", "LEARNING RATE")
-            if k2 == "loss":
-                title = title.replace("LOSS", "BATCH LOSS")
+            if k1 != "kto":
+                title = f"{k1} {k2}".upper().replace("META LR", "LEARNING RATE")
+                if k2 == "loss":
+                    title = title.replace("LOSS", "BATCH LOSS")
 
             items.append(ui.text(title, tooltip=tooltip))
 
@@ -1648,12 +1658,25 @@ async def charts_tab(q, charts_list, legend_labels):
                     color = wave_theme.color
                     fields = ["step", "value"]
 
+            if not rows:
+                continue
             d = data(fields=fields, rows=rows, pack=True)
 
             # A single step or value collapses its axis into the plot corner
             single_step = len({row[0] for row in rows}) == 1
             single_value = len({row[-1] for row in rows}) == 1
-            mark_types = ["line", "point"] if k1 == "validation" else ["line"]
+            constant = rows[0][-1] if single_value else None
+            y_min = 0 if k1 == "meta" and k2 == "lr" else None
+            y_max = None
+            if constant is not None:
+                if constant >= 0:
+                    y_min = 0
+                if constant <= 0:
+                    y_max = 1 if constant == 0 else 0
+            show_points = k1 == "validation" or (
+                k1 == "kto" and (k2 == "validation_loss" or single_step)
+            )
+            mark_types = ["line", "point"] if show_points else ["line"]
 
             viz = ui.visualization(
                 plot=ui.plot(
@@ -1667,11 +1690,9 @@ async def charts_tab(q, charts_list, legend_labels):
                             y="=value",
                             color=color,
                             x_min=0 if single_step else None,
-                            y_min=(
-                                0
-                                if (k1 == "meta" and k2 == "lr") or single_value
-                                else None
-                            ),
+                            x_max=1 if single_step and rows[0][0] == 0 else None,
+                            y_min=y_min,
+                            y_max=y_max,
                             color_range=wave_theme.color_range,
                         )
                         for mark_type in mark_types
@@ -1695,11 +1716,13 @@ async def charts_tab(q, charts_list, legend_labels):
                 )
 
             q.page[f"experiment/display/charts/{k1}_{k2}"] = ui.form_card(
-                box=box[cnt], items=items
+                box=chart_box(cnt), items=items
             )
             q.client.delete_cards.add(f"experiment/display/charts/{k1}_{k2}")
 
             cnt += 1
+
+    q.client["chart_count"] = cnt
 
 
 async def experiment_artifact_build_error_dialog(q: Q, error: str):
