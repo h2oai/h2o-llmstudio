@@ -39,6 +39,7 @@ module.exports = {
           label: "Experiments",
           items: [
             "guide/experiments/supported-problem-types",
+            "guide/experiments/unpaired-kto",
             "guide/experiments/experiment-settings",
             "guide/experiments/create-an-experiment",
             "guide/experiments/view-an-experiment",

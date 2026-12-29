@@ -645,7 +645,7 @@ def run_inference(
 
         if cfg.environment.use_deepspeed:
             if (
-                cfg.prediction.metric != "Perplexity"
+                cfg.prediction.metric not in ("Perplexity", "KTO Loss")
                 and cfg.problem_type not in NON_GENERATION_PROBLEM_TYPES
             ):
                 output = {}
@@ -661,7 +661,7 @@ def run_inference(
                 dtype=get_torch_dtype(cfg.environment.mixed_precision_dtype),
             ):
                 if (
-                    cfg.prediction.metric != "Perplexity"
+                    cfg.prediction.metric not in ("Perplexity", "KTO Loss")
                     and cfg.problem_type not in NON_GENERATION_PROBLEM_TYPES
                 ):
                     output = {}

@@ -35,7 +35,9 @@ class CustomDataset(Dataset):
 
     def __getitem__(self, idx: int) -> dict:
         """Reads a single text observation."""
-        input_text_dict = self.conversation_chain_handler[idx]
+        return self._encode_conversation(self.conversation_chain_handler[idx])
+
+    def _encode_conversation(self, input_text_dict: dict) -> dict:
         input_text_dict["systems"] = [
             self.parse_system(self.cfg, system) for system in input_text_dict["systems"]
         ]

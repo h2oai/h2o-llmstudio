@@ -2519,8 +2519,7 @@ def make_label(title: str, appendix: str = "") -> str:
 
     """
     label = " ".join(w.capitalize() for w in title.split("_")) + appendix
-    label = label.replace("Llm", "LLM")
-    return label
+    return label.replace("Llm", "LLM").replace("Kto", "KTO")
 
 
 def get_cfg_list_items(cfg: DefaultConfigProblemBase) -> list:
